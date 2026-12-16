@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.0.3';
+const VERSION = '1.0.4';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -206,13 +206,34 @@ function findDuplicate(d) {
   return live('tx').find(t => t.id !== d.id && Math.abs((+t.a || 0) - d.a) < 1 && t.date === d.date && (t.m === d.m) && (t.k || '') === (d.k || ''));
 }
 
-/* ---------- tema ---------- */
+/* ---------- tema y paletas (c1 principal, c2 claro, c3 acento, c4 profundo) ---------- */
+const PALETTES = [
+  {id: 'bosque', n: 'Bosque', c: ['#2E6F40', '#CFFFDC', '#68BA7F', '#253D2C']},
+  {id: 'oceano', n: 'Océano', c: ['#1F5F8B', '#D3ECFF', '#5FA8D8', '#1C3346']},
+  {id: 'grafito', n: 'Grafito', c: ['#3E4650', '#E3E8EE', '#9AA6B4', '#23282F']},
+  {id: 'vino', n: 'Vino', c: ['#7A2E3E', '#FFE0E6', '#C8687C', '#3A1E25']},
+  {id: 'lavanda', n: 'Lavanda', c: ['#5B4A9A', '#E9E2FF', '#9D8BE0', '#2C2647']},
+  {id: 'rosa', n: 'Rosa', c: ['#A8456B', '#FFE3EE', '#E58BAE', '#3E2230']},
+  {id: 'coral', n: 'Coral', c: ['#B5552F', '#FFE6D9', '#EE9466', '#3D2419']}
+];
+const palette = () => PALETTES.find(p => p.id === settings().palette) || PALETTES[0];
 const mqLight = matchMedia('(prefers-color-scheme: light)');
 function applyTheme() {
-  const th = settings().theme || 'auto', lt = th === 'light' || (th === 'auto' && mqLight.matches);
-  document.documentElement.classList.toggle('lt', lt);
-  document.querySelector('meta[name=theme-color]').content = lt ? '#d6f7df' : '#1a2e20';
+  const th = settings().theme || 'auto', lt = th === 'light' || (th === 'auto' && mqLight.matches), root = document.documentElement, p = palette();
+  p.c.forEach((v, i) => root.style.setProperty('--c' + (i + 1), v));
+  root.classList.toggle('lt', lt);
+  requestAnimationFrame(() => { document.querySelector('meta[name=theme-color]').content = getComputedStyle(root).getPropertyValue('--bg2').trim() || p.c[3]; });
 }
+/* App instalada en el iPhone: altura tomada de la pantalla real y desplazamiento solo dentro del contenido */
+const SHELL = !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches);
+function fitShell() {
+  if (!SHELL) return;
+  const portrait = matchMedia('(orientation: portrait)').matches, big = Math.max(screen.width, screen.height), small = Math.min(screen.width, screen.height);
+  const full = portrait ? big : small; // si iOS informa una ventana algo más baja que la pantalla (error de iOS 26), se usa la pantalla
+  document.documentElement.style.setProperty('--appH', (innerHeight >= full - 150 ? Math.max(full, innerHeight) : innerHeight) + 'px');
+}
+if (SHELL) { document.documentElement.classList.add('shell'); fitShell(); addEventListener('orientationchange', () => setTimeout(fitShell, 300)); addEventListener('resize', fitShell); }
+const scroller = () => SHELL ? $('#view') : document.scrollingElement;
 mqLight.addEventListener && mqLight.addEventListener('change', applyTheme);
 
 /* ---------- navegación ---------- */
@@ -223,7 +244,7 @@ function route() {
   const h = location.hash.slice(1), prev = view;
   view = VIEWS.includes(h) ? h : 'inicio';
   render(VIEWS.indexOf(view) < VIEWS.indexOf(prev) ? 'back' : 'fwd');
-  window.scrollTo(0, 0);
+  scroller().scrollTop = 0;
 }
 function render(anim) {
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.v === view));
@@ -232,9 +253,9 @@ function render(anim) {
   $('#view').innerHTML = `<div class="${anim ? 'view-in' + (anim === 'back' ? ' back' : '') : ''}">${html}</div>`;
   onScroll();
 }
-function onScroll() { $('#nav').classList.toggle('solid', window.scrollY > 30); }
-addEventListener('scroll', onScroll, {passive: true});
-$('#nav').addEventListener('click', e => { if (!e.target.closest('button')) window.scrollTo({top: 0, behavior: 'smooth'}); });
+function onScroll() { $('#nav').classList.toggle('solid', scroller().scrollTop > 30); }
+(SHELL ? $('#view') : window).addEventListener('scroll', onScroll, {passive: true});
+$('#nav').addEventListener('click', e => { if (!e.target.closest('button')) scroller().scrollTo({top: 0, behavior: 'smooth'}); });
 
 /* ---------- piezas de interfaz ---------- */
 const catOf = id => id === 'ing' ? {id: 'ing', n: 'Ingreso', e: '💰'} : (live('cats').find(c => c.id === id) || S.cats.find(c => c.id === id) || {n: 'Otros', e: '📦'});
@@ -286,7 +307,7 @@ function vInicio() {
     if (open) pays.push({cd, s: open, kind: 'open'});
   });
   pays.sort((a, b) => a.s.pay - b.s.pay);
-  if (pays.length) h += `<div class="sec">Próximos pagos de tarjeta</div><div class="group">${pays.slice(0, 4).map(({cd, s, kind}) => { const dl = daysTo(s.pay); return `<a class="row tap" href="#tarjetas" style="color:inherit;text-decoration:none"><span class="ico" style="background:var(--forest)">${ICON.card}</span><span class="t"><b>${esc(cd.n)}</b><small>${kind === 'due' ? 'Pagar antes del ' + fShort(s.pay) : 'Ciclo actual · corte ' + fShort(s.corte)}</small></span><span class="v num">${money(s.amt)}<small>${kind === 'due' ? (dl < 0 ? '<span class="tag b">vencido</span>' : dl <= 5 ? '<span class="tag w">en ' + dl + ' d</span>' : 'en ' + dl + ' días') : 'paga el ' + fShort(s.pay)}</small></span></a>`; }).join('')}</div>`;
+  if (pays.length) h += `<div class="sec">Próximos pagos de tarjeta</div><div class="group">${pays.slice(0, 4).map(({cd, s, kind}) => { const dl = daysTo(s.pay); return `<a class="row tap" href="#tarjetas" style="color:inherit;text-decoration:none"><span class="ico" style="background:var(--c1)">${ICON.card}</span><span class="t"><b>${esc(cd.n)}</b><small>${kind === 'due' ? 'Pagar antes del ' + fShort(s.pay) : 'Ciclo actual · corte ' + fShort(s.corte)}</small></span><span class="v num">${money(s.amt)}<small>${kind === 'due' ? (dl < 0 ? '<span class="tag b">vencido</span>' : dl <= 5 ? '<span class="tag w">en ' + dl + ' d</span>' : 'en ' + dl + ' días') : 'paga el ' + fShort(s.pay)}</small></span></a>`; }).join('')}</div>`;
   if (cs.future > 0) h += `<p class="foot">Además tienes ${money(cs.future)} en cuotas de meses futuros: plata de los próximos meses que ya gastaste.</p>`;
   // mes
   const inc0 = monthIncome(ms), disp = inc0 - ms.spent, p = ms.bud ? ms.spent / ms.bud : 0;
@@ -354,10 +375,10 @@ function vPres() {
 function vAjustes() {
   const st = settings(), base = location.origin + location.pathname;
   let h = `<h1 class="lt-title">Ajustes</h1>`;
-  h += `<div class="sec">Apariencia</div><div class="group plain" style="padding:6px 12px"><div class="seg" data-seg="theme">${[['auto', 'Automático'], ['dark', 'Oscuro'], ['light', 'Claro']].map(([v, n]) => `<button class="${(st.theme || 'auto') === v ? 'on' : ''}" data-a="theme" data-v="${v}">${n}</button>`).join('')}</div></div>`;
+  const pal = palette();
+  h += `<div class="sec">Apariencia</div><div class="group plain"><div class="pals">${PALETTES.map(p => `<button class="${p.id === pal.id ? 'on' : ''}" data-a="palette" data-v="${p.id}" aria-label="${p.n}" style="background:linear-gradient(135deg,${p.c[2]},${p.c[0]} 55%,${p.c[3]})">${ICON.check}</button>`).join('')}</div><div class="pal-name">${pal.n}</div><div style="padding:0 12px 8px"><div class="seg">${[['auto', 'Automático'], ['dark', 'Oscuro'], ['light', 'Claro']].map(([v, n]) => `<button class="${(st.theme || 'auto') === v ? 'on' : ''}" data-a="theme" data-v="${v}">${n}</button>`).join('')}</div></div></div>`;
   h += `<div class="sec">General</div><div class="group plain"><div class="field"><label>Moneda</label><select data-set="cur">${['COP', 'USD', 'EUR', 'MXN'].map(c => `<option ${st.cur === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div><button class="row tap" data-a="cats"><span class="t"><b>Categorías</b></span><span class="v" style="color:var(--mute)">${live('cats').length}</span>${ICON.chev}</button></div>`;
-  h += `<div class="sec">Mensajes del banco</div><div class="group plain"><button class="row tap" data-a="paste"><span class="t"><b>Pegar mensaje del banco</b><small>Copia el SMS y tócalo aquí</small></span>${ICON.chev}</button><button class="row tap" data-a="sms-help"><span class="t"><b>Registro semiautomático</b><small>Atajo de iPhone que abre la app con el mensaje</small></span>${ICON.chev}</button><button class="row tap" data-a="sms-test"><span class="t"><b>Probar con un mensaje</b><small>Pega un SMS y mira qué entiende la app</small></span>${ICON.chev}</button></div>`;
-  h += `<div class="sec">Datos</div><div class="group plain"><button class="row tap" data-a="import-agenda"><span class="t"><b>Traer datos de mi agenda</b><small>Pega el respaldo de la pestaña Más</small></span>${ICON.chev}</button><button class="row tap" data-a="backup"><span class="t"><b>Exportar respaldo</b><small>Archivo con todos tus datos</small></span>${ICON.chev}</button><button class="row tap" data-a="restore"><span class="t"><b>Restaurar respaldo</b></span>${ICON.chev}</button></div>`;
+  h += `<div class="sec">Datos</div><div class="group plain"><button class="row tap" data-a="backup"><span class="t"><b>Exportar respaldo</b><small>Archivo con todos tus datos</small></span>${ICON.chev}</button><button class="row tap" data-a="restore"><span class="t"><b>Restaurar respaldo</b></span>${ICON.chev}</button></div>`;
   h += `<p class="foot">Tus datos viven solo en este iPhone${idb ? '' : ' (modo de respaldo: almacenamiento local)'}. La sincronización con la nube llegará después. Mientras tanto exporta un respaldo de vez en cuando.</p>`;
   h += `<p class="foot" style="text-align:center;margin-top:24px">Finanzas ${VERSION} · ${esc(base.replace(/^https?:\/\//, ''))}</p>`;
   return h;
@@ -479,7 +500,8 @@ function pasteSheet(msg) {
   return `<div class="sh-head"><button class="l" data-a="sheet-close">Cancelar</button><b>Pegar mensaje</b><span></span></div>
   ${msg ? `<p class="foot" style="margin:0 4px 8px">${esc(msg)}</p>` : ''}
   <textarea class="txt" id="smsIn" placeholder="Mantén presionado aquí y toca Pegar"></textarea>
-  <div style="margin-top:10px"><button class="btn pri full" data-a="sms-parse">Continuar</button></div>`;
+  <div style="margin-top:10px"><button class="btn pri full" data-a="sms-parse">Continuar</button></div>
+  <div style="margin-top:14px;text-align:center"><button class="link" data-a="sms-help">Registrar los SMS automáticamente</button></div>`;
 }
 function openSmsConfirm(text) {
   const p = parseSMS(text);
@@ -553,6 +575,7 @@ document.addEventListener('click', async e => {
     case 'card-edit': openSheet(cardSheet(cardOf(id))); break;
     case 'card-save': { const ex = cardOf(id) || {id}, day = v => Math.max(1, Math.min(31, Math.round(+v) || 1)); await put('cards', Object.assign({}, ex, {n: $('#cn').value.trim() || 'Tarjeta', last4: $('#cl').value.replace(/\D/g, '').slice(0, 4), corte: day($('#cc').value), pago: day($('#cp').value), deleted: false})); closeSheet(); render(); break; }
     case 'card-del': { const cd = cardOf(id); await remove('cards', id); closeSheet(); render(); toast('Tarjeta borrada', async () => { cd.deleted = false; await put('cards', cd); render(); }); break; }
+    case 'palette': await setMeta('settings', Object.assign({}, settings(), {palette: b.dataset.v})); applyTheme(); render(); break;
     case 'theme': await setMeta('settings', Object.assign({}, settings(), {theme: b.dataset.v})); applyTheme(); render(); break;
     case 'cats': openSheet(catsSheet(), render); break;
     case 'cat-add': { const c = {id: uid(), n: 'Nueva categoría', e: '🏷️', b: 0, o: S.cats.length}; await put('cats', c); $('#sheetBody').innerHTML = catsSheet(); break; }
