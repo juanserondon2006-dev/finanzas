@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -222,7 +222,7 @@ function route() {
   const h = location.hash.slice(1), prev = view;
   view = VIEWS.includes(h) ? h : 'inicio';
   render(VIEWS.indexOf(view) < VIEWS.indexOf(prev) ? 'back' : 'fwd');
-  window.scrollTo(0, 0);
+  $('#view').scrollTop = 0;
 }
 function render(anim) {
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.v === view));
@@ -231,8 +231,9 @@ function render(anim) {
   $('#view').innerHTML = `<div class="${anim ? 'view-in' + (anim === 'back' ? ' back' : '') : ''}">${html}</div>`;
   onScroll();
 }
-function onScroll() { $('#nav').classList.toggle('solid', window.scrollY > 30); }
-addEventListener('scroll', onScroll, {passive: true});
+function onScroll() { $('#nav').classList.toggle('solid', $('#view').scrollTop > 30); }
+$('#view').addEventListener('scroll', onScroll, {passive: true});
+$('#nav').addEventListener('click', e => { if (!e.target.closest('button')) $('#view').scrollTo({top: 0, behavior: 'smooth'}); });
 
 /* ---------- piezas de interfaz ---------- */
 const catOf = id => id === 'ing' ? {id: 'ing', n: 'Ingreso', e: '💰'} : (live('cats').find(c => c.id === id) || S.cats.find(c => c.id === id) || {n: 'Otros', e: '📦'});
