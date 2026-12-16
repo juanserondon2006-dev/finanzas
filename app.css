@@ -21,8 +21,7 @@
   --field:rgba(255,255,255,.75);--bar:rgba(236,250,240,.78);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;min-width:0}
-html,body{margin:0;height:100%;overflow:hidden}
-#app{position:relative;height:100%;height:100dvh;overflow:hidden}
+html,body{margin:0;min-height:100%}
 html{background:var(--bg)}
 body{
   font:17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
@@ -47,7 +46,7 @@ svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-lin
 .num{font-variant-numeric:tabular-nums}
 
 /* ---------- barra de navegación ---------- */
-#nav{position:absolute;inset:0 0 auto;z-index:20;padding-top:var(--sat);
+#nav{position:fixed;inset:0 0 auto;z-index:20;padding-top:var(--sat);
   background:transparent;border-bottom:.5px solid transparent;transition:background .25s,border-color .25s}
 #nav.solid{background:var(--bar);-webkit-backdrop-filter:blur(20px) saturate(1.8);backdrop-filter:blur(20px) saturate(1.8);border-bottom-color:var(--line)}
 .nav-in{height:44px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 8px;max-width:720px;margin:0 auto}
@@ -58,7 +57,9 @@ svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-lin
 .nav-r{justify-self:end;justify-content:center}
 .nav-r svg{width:26px;height:26px;stroke-width:2.4}
 
-main{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;padding:calc(var(--sat) + 44px) max(16px,calc((100% - 720px)/2)) calc(var(--sab) + 96px)}
+main{max-width:720px;margin:0 auto;padding:calc(var(--sat) + 44px) 16px calc(var(--sab) + 96px);
+  /* iOS 26 corre la barra inferior si la página no alcanza a desplazarse: siempre debe sobrar un poco */
+  min-height:calc(100vh + env(safe-area-inset-bottom) + 2px);min-height:calc(100lvh + env(safe-area-inset-bottom) + 2px)}
 .view-in{animation:vin .38s var(--ease) both}
 .view-in.back{animation-name:vinb}
 @keyframes vin{from{opacity:0;transform:translateX(18px)}to{opacity:1;transform:none}}
@@ -67,7 +68,7 @@ main{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;-webkit-overflo
 .sub{color:var(--mute);font-size:15px;margin:-8px 4px 14px}
 
 /* ---------- tab bar ---------- */
-#tabs{position:absolute;inset:auto 0 0;z-index:20;display:flex;justify-content:space-around;
+#tabs{position:fixed;inset:auto 0 0;z-index:20;display:flex;justify-content:space-around;
   padding:6px 4px calc(var(--sab) + 4px);background:var(--bar);
   -webkit-backdrop-filter:blur(20px) saturate(1.8);backdrop-filter:blur(20px) saturate(1.8);border-top:.5px solid var(--line)}
 #tabs a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--faint);text-decoration:none;font-size:10px;font-weight:500;padding:2px 0;transition:color .2s}
@@ -157,7 +158,7 @@ main{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;-webkit-overflo
 .cards-scroll>*{scroll-snap-align:center;flex:0 0 88%}
 
 /* ---------- hoja inferior ---------- */
-#sheetWrap{position:absolute;inset:0;z-index:50;pointer-events:none}
+#sheetWrap{position:fixed;inset:0;z-index:50;pointer-events:none}
 #scrim{position:absolute;inset:0;background:rgba(0,0,0,.45);opacity:0;transition:opacity .35s var(--ease)}
 #sheet{position:absolute;left:0;right:0;bottom:0;max-width:720px;margin:0 auto;max-height:calc(100% - var(--sat) - 12px);
   background:var(--bg2);border-radius:14px 14px 0 0;transform:translateY(105%);transition:transform .45s var(--ease);
@@ -209,7 +210,7 @@ input[type=date]::-webkit-date-and-time-value{text-align:right}
 code{font:13px ui-monospace,"SF Mono",monospace;background:var(--field);padding:2px 6px;border-radius:6px;word-break:break-all;-webkit-user-select:all;user-select:all}
 
 /* toast */
-#toast{position:absolute;left:50%;bottom:calc(var(--sab) + 84px);z-index:60;transform:translate(-50%,20px);opacity:0;pointer-events:none;
+#toast{position:fixed;left:50%;bottom:calc(var(--sab) + 84px);z-index:60;transform:translate(-50%,20px);opacity:0;pointer-events:none;
   max-width:calc(100% - 32px);padding:12px 18px;border-radius:16px;font-size:15px;font-weight:500;text-align:center;
   background:var(--bar);-webkit-backdrop-filter:blur(20px) saturate(1.8);backdrop-filter:blur(20px) saturate(1.8);border:.5px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.3);transition:opacity .25s,transform .35s var(--ease)}
 #toast.on{opacity:1;transform:translate(-50%,0)}
@@ -221,3 +222,17 @@ code{font:13px ui-monospace,"SF Mono",monospace;background:var(--field);padding:
 .okbtn svg{width:18px;height:18px;stroke-width:2.6}
 .okbtn:active{transform:scale(.88);background:var(--acc);color:var(--accInk)}
 .hero .btn{white-space:nowrap}
+
+/* isla "Nuevo gasto" */
+.newbox{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.newbox button{border-radius:20px;min-height:84px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-weight:600;font-size:16px;color:var(--ink);transition:transform .15s}
+.newbox button:active{transform:scale(.96)}
+.newbox button svg{width:28px;height:28px;color:var(--acc)}
+.newbox button.pri{background:var(--acc);color:var(--accInk);border-color:transparent;box-shadow:0 8px 24px rgba(46,111,64,.35)}
+.newbox button.pri svg{color:var(--accInk);stroke-width:2.6}
+/* tortas */
+.pies{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:16px 12px 6px}
+.pies p{margin:0 0 6px;text-align:center;font-size:13px;color:var(--mute)}
+.pie{width:100%;max-width:150px;display:block;margin:0 auto}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;padding:8px 16px 14px;font-size:13px;color:var(--mute)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:0}
