@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.0.4';
+const VERSION = '1.0.5';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -229,10 +229,14 @@ const SHELL = !!(navigator.standalone || matchMedia('(display-mode: standalone)'
 function fitShell() {
   if (!SHELL) return;
   const portrait = matchMedia('(orientation: portrait)').matches, big = Math.max(screen.width, screen.height), small = Math.min(screen.width, screen.height);
-  const full = portrait ? big : small; // si iOS informa una ventana algo más baja que la pantalla (error de iOS 26), se usa la pantalla
-  document.documentElement.style.setProperty('--appH', (innerHeight >= full - 150 ? Math.max(full, innerHeight) : innerHeight) + 'px');
+  document.documentElement.style.setProperty('--appH', innerHeight + 'px');
 }
-if (SHELL) { document.documentElement.classList.add('shell'); fitShell(); addEventListener('orientationchange', () => setTimeout(fitShell, 300)); addEventListener('resize', fitShell); }
+if (SHELL) {
+  // iOS desplaza a veces contenedores con overflow oculto (al enfocar o tocar), lo que sube las barras: se devuelven a 0
+  const pin = el => el.addEventListener('scroll', () => { if (el.scrollTop || el.scrollLeft) { el.scrollTop = 0; el.scrollLeft = 0; } }, {passive: true});
+  pin($('#app')); pin($('#sheetWrap'));
+  addEventListener('scroll', () => { if (scrollY) scrollTo(0, 0); }, {passive: true});
+  document.documentElement.classList.add('shell'); fitShell(); addEventListener('orientationchange', () => setTimeout(fitShell, 300)); addEventListener('resize', fitShell); }
 const scroller = () => SHELL ? $('#view') : document.scrollingElement;
 mqLight.addEventListener && mqLight.addEventListener('change', applyTheme);
 
@@ -380,6 +384,7 @@ function vAjustes() {
   h += `<div class="sec">General</div><div class="group plain"><div class="field"><label>Moneda</label><select data-set="cur">${['COP', 'USD', 'EUR', 'MXN'].map(c => `<option ${st.cur === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div><button class="row tap" data-a="cats"><span class="t"><b>Categorías</b></span><span class="v" style="color:var(--mute)">${live('cats').length}</span>${ICON.chev}</button></div>`;
   h += `<div class="sec">Datos</div><div class="group plain"><button class="row tap" data-a="backup"><span class="t"><b>Exportar respaldo</b><small>Archivo con todos tus datos</small></span>${ICON.chev}</button><button class="row tap" data-a="restore"><span class="t"><b>Restaurar respaldo</b></span>${ICON.chev}</button></div>`;
   h += `<p class="foot">Tus datos viven solo en este iPhone${idb ? '' : ' (modo de respaldo: almacenamiento local)'}. La sincronización con la nube llegará después. Mientras tanto exporta un respaldo de vez en cuando.</p>`;
+  h += `<div class="sec">Soporte</div><div class="group plain"><button class="row tap" data-a="diag"><span class="t"><b>Diagnóstico de pantalla</b><small>Medidas para corregir las barras</small></span>${ICON.chev}</button></div>`;
   h += `<p class="foot" style="text-align:center;margin-top:24px">Finanzas ${VERSION} · ${esc(base.replace(/^https?:\/\//, ''))}</p>`;
   return h;
 }
@@ -561,6 +566,14 @@ document.addEventListener('click', async e => {
   if (b.closest('.swipe.open') && a === 'tx-edit') { b.closest('.swipe').classList.remove('open'); return; }
   switch (a) {
     case 'sheet-close': closeSheet(); break;
+    case 'diag': {
+      const pr = document.createElement('div'); pr.style.cssText = 'position:fixed;top:0;left:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);visibility:hidden'; document.body.appendChild(pr);
+      const cs = getComputedStyle(pr), vv = window.visualViewport || {}, tb = $('#tabs').getBoundingClientRect(), nv = $('#nav').getBoundingClientRect(), ap = $('#app').getBoundingClientRect();
+      const d = {v: VERSION, shell: SHELL, standalone: navigator.standalone, dm: matchMedia('(display-mode: standalone)').matches, inner: innerWidth + 'x' + innerHeight, screen: screen.width + 'x' + screen.height, client: document.documentElement.clientHeight, vv: Math.round(vv.height || 0) + ' @' + Math.round(vv.offsetTop || 0), safe: [cs.paddingTop, cs.paddingBottom].join(' / '), app: Math.round(ap.top) + '→' + Math.round(ap.bottom), nav: Math.round(nv.top) + '→' + Math.round(nv.bottom), tabs: Math.round(tb.top) + '→' + Math.round(tb.bottom), dpr: devicePixelRatio, ua: (navigator.userAgent.match(/OS [\d_]+/) || [''])[0]};
+      pr.remove();
+      openSheet(`<div class="sh-head"><span></span><b>Diagnóstico</b><button class="r" data-a="sheet-close">Listo</button></div><p class="foot" style="margin:0 4px 10px">Toma un pantallazo de esto y envíaselo a Claude.</p><div class="sms" style="font:14px/1.6 ui-monospace,monospace">${Object.entries(d).map(([k, v]) => esc(k + ': ' + v)).join('<br>')}</div>`);
+      break;
+    }
     case 'new': openTx(); break;
     case 'mo': month = new Date(month.getFullYear(), month.getMonth() + (+b.dataset.n), 1); render(); break;
     case 'tx-edit': { const t = S.tx.find(x => x.id === id); if (t) openTx({id: t.id, type: t.type || 'exp', a: t.a, c: t.c, m: t.m || 'efectivo', k: t.k || '', q: t.q || 1, date: t.date, d: t.d || '', src: t.src || 'manual', raw: t.raw || ''}); break; }

@@ -1,7 +1,7 @@
 /* Service worker: la app funciona sin conexión y se actualiza sola.
    Con internet pide siempre la versión más reciente (revalidando con el servidor);
    sin internet, o si la red tarda más de 3 s, usa la copia guardada. */
-const CACHE = 'finanzas-v1.0.4';
+const CACHE = 'finanzas-v1.0.5';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, {cache: 'reload'})))).then(() => self.skipWaiting()));
