@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.0.7';
+const VERSION = '1.0.8';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -414,6 +414,20 @@ $('#scrim').addEventListener('click', closeSheet);
   sh.addEventListener('touchstart', e => { const inHead = e.target.closest('.grab,.sh-head'); if (!inHead && $('#sheetBody').scrollTop > 0) return; if (!inHead && !e.target.closest('.grab')) { if (e.target.closest('input,textarea,select,button')) return; } y0 = e.touches[0].clientY; dy = 0; }, {passive: true});
   sh.addEventListener('touchmove', e => { if (y0 == null) return; dy = e.touches[0].clientY - y0; if (dy > 0) { sh.classList.add('drag'); sh.style.transform = `translateY(${dy}px)`; } }, {passive: true});
   sh.addEventListener('touchend', () => { if (y0 == null) return; sh.classList.remove('drag'); sh.style.transform = ''; if (dy > 110) closeSheet(); y0 = null; });
+})();
+
+/* teclado: la hoja sube por encima del teclado y el campo enfocado queda a la vista */
+(() => {
+  const vv = window.visualViewport, root = document.documentElement;
+  if (!vv) return;
+  const kb = () => { const k = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)); root.style.setProperty('--kb', (k > 80 ? k : 0) + 'px'); root.classList.toggle('kbon', k > 80); };
+  vv.addEventListener('resize', kb); vv.addEventListener('scroll', kb);
+  document.addEventListener('focusin', e => {
+    const el = e.target, body = $('#sheetBody');
+    if (!el.matches('input,textarea,select') || !body.contains(el)) return;
+    setTimeout(() => { kb(); const r = el.getBoundingClientRect(), br = body.getBoundingClientRect(); if (r.bottom > br.bottom - 20 || r.top < br.top + 60) body.scrollTop += r.top - br.top - br.height / 3; }, 350);
+  });
+  document.addEventListener('focusout', () => setTimeout(kb, 100));
 })();
 
 /* ---------- formulario de movimiento ---------- */

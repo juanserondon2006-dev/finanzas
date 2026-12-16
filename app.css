@@ -159,7 +159,7 @@ main{max-width:720px;margin:0 auto;padding:calc(var(--sat) + 44px) 16px calc(var
 #sheetWrap{position:fixed;inset:0;z-index:50;pointer-events:none;overflow:hidden;overflow:clip;visibility:hidden;transition:visibility 0s .45s}
 #sheetWrap.on{visibility:visible;transition:none}
 #scrim{position:absolute;inset:0;background:rgba(0,0,0,.45);opacity:0;transition:opacity .35s var(--ease)}
-#sheet{position:absolute;left:0;right:0;bottom:0;max-width:720px;margin:0 auto;max-height:calc(100% - var(--sat) - 12px);
+#sheet{position:absolute;left:0;right:0;bottom:var(--kb,0px);max-width:720px;margin:0 auto;max-height:calc(100% - var(--sat) - 12px - var(--kb,0px));
   background:var(--bg2);border-radius:14px 14px 0 0;transform:translateY(105%);transition:transform .45s var(--ease);
   display:flex;flex-direction:column;box-shadow:0 -10px 40px rgba(0,0,0,.35);border-top:.5px solid var(--line)}
 :root.lt #sheet{background:color-mix(in srgb,var(--c2) 22%,#fff)}
@@ -167,6 +167,7 @@ main{max-width:720px;margin:0 auto;padding:calc(var(--sat) + 44px) 16px calc(var
 #sheetWrap.on #scrim{opacity:1}
 #sheetWrap.on #sheet{transform:none}
 #sheet.drag{transition:none}
+:root.kbon #sheetBody{padding-bottom:16px}
 .grab{width:36px;height:5px;border-radius:3px;background:var(--faint);margin:6px auto 0;flex:none}
 #sheetBody{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 16px calc(var(--sab) + 20px);overscroll-behavior:contain}
 .sh-head{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;height:52px;position:sticky;top:0;background:inherit;z-index:2}
