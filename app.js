@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.0.6';
+const VERSION = '1.0.7';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -231,8 +231,11 @@ function fitShell() {
   const portrait = matchMedia('(orientation: portrait)').matches, big = Math.max(screen.width, screen.height), small = Math.min(screen.width, screen.height);
   // iOS 18 con barra de estado translúcida: la ventana mide la pantalla menos la barra de estado (p. ej. 797 de 844)
   // pero se dibuja desde arriba, así que abajo queda una franja vacía. Si la diferencia es la de la barra de estado, se completa.
-  const full = portrait ? big : small, gap = full - innerHeight;
-  document.documentElement.style.setProperty('--appH', (gap > 15 && gap < 70 ? full : innerHeight) + 'px');
+  const full = portrait ? big : small, gap = full - innerHeight, root = document.documentElement;
+  root.style.setProperty('--appH', innerHeight + 'px');
+  // iPhone con la ventana más baja que la pantalla: iOS no deja dibujar en la franja de abajo, así que el
+  // margen del indicador de inicio sobra y la barra de pestañas se compacta
+  if (gap > 15 && gap < 70) root.style.setProperty('--sab', '6px'); else root.style.removeProperty('--sab');
 }
 if (SHELL) {
   // iOS desplaza a veces contenedores con overflow oculto (al enfocar o tocar), lo que sube las barras: se devuelven a 0
