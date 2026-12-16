@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -626,6 +626,14 @@ async function handleIncoming() {
   applyTheme();
   route();
   await handleIncoming();
-  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    const had = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded && !$('#sheetWrap').classList.contains('on')) { reloaded = true; location.reload(); } });
+    navigator.serviceWorker.register('sw.js', {updateViaCache: 'none'}).then(reg => {
+      reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch(() => {});
+  }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
