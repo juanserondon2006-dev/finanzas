@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.0.5';
+const VERSION = '1.0.6';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -229,7 +229,10 @@ const SHELL = !!(navigator.standalone || matchMedia('(display-mode: standalone)'
 function fitShell() {
   if (!SHELL) return;
   const portrait = matchMedia('(orientation: portrait)').matches, big = Math.max(screen.width, screen.height), small = Math.min(screen.width, screen.height);
-  document.documentElement.style.setProperty('--appH', innerHeight + 'px');
+  // iOS 18 con barra de estado translúcida: la ventana mide la pantalla menos la barra de estado (p. ej. 797 de 844)
+  // pero se dibuja desde arriba, así que abajo queda una franja vacía. Si la diferencia es la de la barra de estado, se completa.
+  const full = portrait ? big : small, gap = full - innerHeight;
+  document.documentElement.style.setProperty('--appH', (gap > 15 && gap < 70 ? full : innerHeight) + 'px');
 }
 if (SHELL) {
   // iOS desplaza a veces contenedores con overflow oculto (al enfocar o tocar), lo que sube las barras: se devuelven a 0
@@ -569,7 +572,7 @@ document.addEventListener('click', async e => {
     case 'diag': {
       const pr = document.createElement('div'); pr.style.cssText = 'position:fixed;top:0;left:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);visibility:hidden'; document.body.appendChild(pr);
       const cs = getComputedStyle(pr), vv = window.visualViewport || {}, tb = $('#tabs').getBoundingClientRect(), nv = $('#nav').getBoundingClientRect(), ap = $('#app').getBoundingClientRect();
-      const d = {v: VERSION, shell: SHELL, standalone: navigator.standalone, dm: matchMedia('(display-mode: standalone)').matches, inner: innerWidth + 'x' + innerHeight, screen: screen.width + 'x' + screen.height, client: document.documentElement.clientHeight, vv: Math.round(vv.height || 0) + ' @' + Math.round(vv.offsetTop || 0), safe: [cs.paddingTop, cs.paddingBottom].join(' / '), app: Math.round(ap.top) + '→' + Math.round(ap.bottom), nav: Math.round(nv.top) + '→' + Math.round(nv.bottom), tabs: Math.round(tb.top) + '→' + Math.round(tb.bottom), dpr: devicePixelRatio, ua: (navigator.userAgent.match(/OS [\d_]+/) || [''])[0]};
+      const d = {v: VERSION, shell: SHELL, standalone: navigator.standalone, dm: matchMedia('(display-mode: standalone)').matches, inner: innerWidth + 'x' + innerHeight, screen: screen.width + 'x' + screen.height, client: document.documentElement.clientHeight, vv: Math.round(vv.height || 0) + ' @' + Math.round(vv.offsetTop || 0), safe: [cs.paddingTop, cs.paddingBottom].join(' / '), app: Math.round(ap.top) + '→' + Math.round(ap.bottom) + ' (appH ' + getComputedStyle(document.documentElement).getPropertyValue('--appH') + ')', nav: Math.round(nv.top) + '→' + Math.round(nv.bottom), tabs: Math.round(tb.top) + '→' + Math.round(tb.bottom), dpr: devicePixelRatio, ua: (navigator.userAgent.match(/OS [\d_]+/) || [''])[0]};
       pr.remove();
       openSheet(`<div class="sh-head"><span></span><b>Diagnóstico</b><button class="r" data-a="sheet-close">Listo</button></div><p class="foot" style="margin:0 4px 10px">Toma un pantallazo de esto y envíaselo a Claude.</p><div class="sms" style="font:14px/1.6 ui-monospace,monospace">${Object.entries(d).map(([k, v]) => esc(k + ': ' + v)).join('<br>')}</div>`);
       break;
