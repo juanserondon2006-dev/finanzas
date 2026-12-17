@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -533,7 +533,11 @@ function vPres() {
   const other = Object.keys(ms.byCat).filter(id => !cats.some(c => c.id === id)).reduce((a, id) => a + ms.byCat[id], 0);
   if (other) h += `<p class="foot">${money(other)} en categorías borradas.</p>`;
   const byWith = {}; live('tx').forEach(t => { if (t.type === 'ing' || t.fav || t.src === 'inicial' || !t.with || String(t.date).slice(0, 7) !== ymd(month).slice(0, 7)) return; byWith[t.with] = (byWith[t.with] || 0) + myShare(t); });
-  if (Object.keys(byWith).length) h += `<div class="sec">Con quién gastas este mes</div><div class="group">${WITH.filter(w => byWith[w.id]).map(w => `<div class="row"><span class="ico" style="background:var(--c3)">${w.e}</span><span class="t"><b>${w.n}</b><small>${ms.spent ? Math.round(byWith[w.id] / ms.spent * 100) + '% de lo gastado' : ''}</small></span><span class="v num">${money(byWith[w.id])}</span></div>`).join('')}</div>`;
+  if (Object.keys(byWith).length) {
+    byWith[''] = Math.max(0, ms.spent - Object.values(byWith).reduce((a, v) => a + v, 0));
+    const wc = {'': '#8a9a90', novia: '#c0566a', amigos: '#c0904a', familia: '#3d7a9a'}, ws = WITH.filter(w => byWith[w.id] > 0);
+    h += `<div class="sec">Con quién gastas este mes</div><div class="group"><div class="pies" style="grid-template-columns:1fr"><div style="max-width:200px;margin:0 auto;width:100%">${pie(ws.map(w => ({v: byWith[w.id], col: wc[w.id]})), 'con quién')}</div></div>${ws.map(w => `<div class="row"><span class="ico" style="background:${wc[w.id]}">${w.e}</span><span class="t"><b>${w.n}</b><small>${ms.spent ? Math.round(byWith[w.id] / ms.spent * 100) + '% de lo gastado' : ''}</small></span><span class="v num">${money(byWith[w.id])}</span></div>`).join('')}</div><p class="foot">"Solo" incluye todo lo que no marcaste con alguien.</p>`;
+  }
   h += `<p class="foot">Guía sencilla: 50% necesidades, 30% gustos, 20% ahorro e inversión. Págate primero: separa el ahorro apenas recibes el sueldo.</p>`;
   return h;
 }
