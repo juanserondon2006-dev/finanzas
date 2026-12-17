@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -86,18 +86,96 @@ const setMeta = (id, patch) => put('meta', Object.assign({}, S.meta[id] || {id},
 async function load() {
   try { idb = await openDB(); for (const s of STORES) { const all = await idbAll(s); if (s === 'meta') all.forEach(m => S.meta[m.id] = m); else S[s] = all; } }
   catch (e) { idb = null; for (const s of STORES) { const all = JSON.parse(localStorage.getItem(lsKey(s)) || '[]'); if (s === 'meta') all.forEach(m => S.meta[m.id] = m); else S[s] = all; } }
-  if (!S.cats.length) await putMany('cats', DEF_CATS.map((c, i) => Object.assign({}, c, {o: i})));
-  if (!S.meta.settings) await setMeta('settings', {cur: 'COP', income: 0, theme: 'auto'});
+  if (!S.cats.length) { await putMany('cats', DEF_CATS.map((c, i) => Object.assign({}, c, {o: i}))); S.cats.forEach(c => { c.updatedAt = 1; }); await persist('cats', S.cats); }
+  if (!S.meta.settings) { await setMeta('settings', {cur: 'COP', income: 0, theme: 'auto'}); S.meta.settings.updatedAt = 1; await persist('meta', [S.meta.settings]); }
 }
 
-/* Sincronización futura con Supabase.
-   Tablas propuestas: tx, cards, cats, meta con columnas (id uuid pk, user_id, data jsonb, updated_at bigint, deleted bool).
-   push: subir registros con dirty=1; pull: traer updated_at > lastPull y quedarse con el más reciente. */
+/* ---------- nube (Supabase) ----------
+   Tabla records(store, id, data, updated_at, deleted, synced_at) protegida con RLS por usuario.
+   push: registros con dirty=1; pull: synced_at > último pull; gana el updatedAt más reciente.
+   inbox: alertas del banco que el resumen de la mañana deja para confirmar. */
+const SB_URL = 'https://ukqlueshtxthwptnuwqa.supabase.co';
+const SB_KEY = 'sb_publishable_D0WHtT5boLV7mrk2l9vjIw_MIxUwatw';
+const AUTH_K = 'finanzas:auth', PULL_K = 'finanzas:lastPull';
+S.inbox = [];
 const Sync = {
-  enabled: false,
+  get session() { try { return JSON.parse(localStorage.getItem(AUTH_K) || 'null'); } catch (e) { return null; } },
+  set session(v) { if (v) localStorage.setItem(AUTH_K, JSON.stringify(v)); else localStorage.removeItem(AUTH_K); },
+  get enabled() { return !!this.session; },
+  status: '', lastOk: +localStorage.getItem('finanzas:lastOk') || 0,
+  async auth(path, body) {
+    const r = await fetch(SB_URL + '/auth/v1/' + path, {method: 'POST', headers: {apikey: SB_KEY, 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.msg || j.error_description || j.message || ('Error ' + r.status));
+    return j;
+  },
+  keep(j) { this.session = {access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000, uid: j.user && j.user.id, email: j.user && j.user.email}; },
+  async signUp(email, password) { const j = await this.auth('signup', {email, password}); if (j.access_token) { this.keep(j); return true; } return false; },
+  async signIn(email, password) { this.keep(await this.auth('token?grant_type=password', {email, password})); localStorage.removeItem(PULL_K); },
+  signOut() { this.session = null; localStorage.removeItem(PULL_K); S.inbox = []; },
+  async token() {
+    const s = this.session; if (!s) throw new Error('sin sesión');
+    if (s.exp - Date.now() > 60000) return s.access;
+    const j = await this.auth('token?grant_type=refresh_token', {refresh_token: s.refresh});
+    this.keep(Object.assign({user: {id: s.uid, email: s.email}}, j)); return this.session.access;
+  },
+  async rest(path, opt = {}) {
+    const tk = await this.token();
+    const r = await fetch(SB_URL + '/rest/v1/' + path, Object.assign({}, opt, {headers: Object.assign({apikey: SB_KEY, Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json'}, opt.headers || {})}));
+    if (r.status === 401) { const s = this.session; if (s) { s.exp = 0; this.session = s; } }
+    if (!r.ok) throw new Error('Nube ' + r.status + ' ' + (await r.text()).slice(0, 120));
+    return r.status === 204 ? null : r.json().catch(() => null);
+  },
   schedule() { if (!this.enabled) return; clearTimeout(this._t); this._t = setTimeout(() => this.run(), 1500); },
-  async run() { /* pendiente: se activa cuando Juan cree el proyecto en Supabase */ }
+  async run() {
+    if (!this.enabled || this._busy || !navigator.onLine) return;
+    this._busy = true;
+    try {
+      const uidv = this.session.uid;
+      // push
+      for (const s of STORES) {
+        const all = s === 'meta' ? Object.values(S.meta) : S[s];
+        const dirty = all.filter(o => o.dirty && !(s === 'meta' && o.id === 'pending'));
+        for (let i = 0; i < dirty.length; i += 200) {
+          const chunk = dirty.slice(i, i + 200), stamp = chunk.map(o => o.updatedAt);
+          const rows = chunk.map(o => { const d = Object.assign({}, o); delete d.dirty; return {user_id: uidv, store: s, id: String(o.id), data: d, updated_at: o.updatedAt || 0, deleted: !!o.deleted}; });
+          await this.rest('records?on_conflict=user_id,store,id', {method: 'POST', headers: {Prefer: 'resolution=merge-duplicates,return=minimal'}, body: JSON.stringify(rows)});
+          const done = chunk.filter((o, k) => o.updatedAt === stamp[k]);
+          done.forEach(o => { o.dirty = 0; });
+          try { if (idb) await idbPut(s, done); else localStorage.setItem(lsKey(s), JSON.stringify(all)); } catch (e) {}
+        }
+      }
+      // pull
+      let last = localStorage.getItem(PULL_K) || '1970-01-01T00:00:00Z', changed = false;
+      for (;;) {
+        const rows = await this.rest(`records?select=store,id,data,updated_at,synced_at&synced_at=gt.${encodeURIComponent(last)}&order=synced_at.asc&limit=500`);
+        if (!rows || !rows.length) break;
+        const by = {};
+        rows.forEach(r => {
+          const s = r.store, cur = s === 'meta' ? S.meta[r.id] : S[s].find(x => x.id === r.id);
+          if (!cur || (+r.updated_at > (cur.updatedAt || 0))) {
+            const o = Object.assign({}, r.data, {dirty: 0});
+            if (s === 'meta') S.meta[o.id] = o; else { const i = S[s].findIndex(x => x.id === o.id); if (i < 0) S[s].push(o); else S[s][i] = o; }
+            (by[s] = by[s] || []).push(o); changed = true;
+          }
+          last = r.synced_at;
+        });
+        for (const s in by) { try { if (idb) await idbPut(s, by[s]); else localStorage.setItem(lsKey(s), JSON.stringify(s === 'meta' ? Object.values(S.meta) : S[s])); } catch (e) {} }
+        localStorage.setItem(PULL_K, last);
+        if (rows.length < 500) break;
+      }
+      // alertas por confirmar
+      const inb = await this.rest('inbox?select=id,raw,received_at&done=eq.false&order=received_at.asc.nullslast&limit=50') || [];
+      if (JSON.stringify(inb) !== JSON.stringify(S.inbox)) { S.inbox = inb; changed = true; }
+      this.status = ''; this.lastOk = Date.now(); localStorage.setItem('finanzas:lastOk', this.lastOk);
+      if (changed && !$('#sheetWrap').classList.contains('on')) { applyTheme(); render(); }
+      else if (view === 'ajustes' && !$('#sheetWrap').classList.contains('on')) render();
+    } catch (e) { this.status = e.message || String(e); }
+    finally { this._busy = false; }
+  },
+  async inboxDone(id) { S.inbox = S.inbox.filter(x => x.id !== id); try { await this.rest('inbox?id=eq.' + id, {method: 'PATCH', headers: {Prefer: 'return=minimal'}, body: JSON.stringify({done: true})}); } catch (e) {} }
 };
+let inboxOpen = null;
 
 /* ---------- dólares: TRM aproximada + margen del banco ---------- */
 const TRM_DEFAULT = 3507; // TRM del 14 dic 2026; se actualiza sola desde datos.gov.co cuando hay internet
@@ -358,6 +436,10 @@ function pie(parts, label) {
 const mbar = () => `<div class="mbar"><button data-a="mo" data-n="-1" aria-label="Mes anterior">${ICON.left}</button><b>${MESES[month.getMonth()]} ${month.getFullYear()}</b><button data-a="mo" data-n="1" aria-label="Mes siguiente">${ICON.right}</button></div>`;
 
 /* ---------- vista: Inicio ---------- */
+function inboxSection() {
+  if (!S.inbox.length) return '';
+  return `<div class="sec">Por confirmar<b>${S.inbox.length} del banco</b></div><div class="group">${S.inbox.map(x => { const p = parseSMS(x.raw); return `<div class="row"><span class="ico" style="background:var(--c3)">${ICON.check}</span><span class="t"><b>${esc(p.ok ? (p.merchant || (p.type === 'ing' ? 'Ingreso' : 'Gasto')) : 'Alerta del banco')}</b><small>${p.ok && p.date ? fShort(parseYmd(p.date)) + ' · ' : ''}${p.ok ? (p.type === 'ing' ? 'Ingreso' : p.m === 'tarjeta' ? 'Tarjeta' : 'Débito') : esc(x.raw.slice(0, 50))}</small></span><span class="v">${p.ok ? money(p.a) : ''}</span><button class="btn sm" data-a="inbox-ok" data-id="${x.id}">Revisar</button><button class="chk" data-a="inbox-skip" data-id="${x.id}" aria-label="Descartar" style="margin-left:4px">✕</button></div>`; }).join('')}</div><p class="foot">Las trae el resumen de la mañana desde tu correo. Revisa la categoría y guárdala, o descártala si ya la registraste.</p>`;
+}
 function vInicio() {
   const pend = toSetAside(), tot = pend.reduce((a, t) => a + (+t.a || 0), 0), cs = cardSummary(), t0 = today();
   const ms = monthStats(new Date(t0.getFullYear(), t0.getMonth(), 1));
@@ -366,6 +448,7 @@ function vInicio() {
   <p>${tot ? `${pend.length} compra${pend.length > 1 ? 's' : ''} con tarjeta sin separar. Pásala${pend.length > 1 ? 's' : ''} hoy a tu bolsillo de ahorro, como si fuera débito.` : live('cards').length ? 'Cada compra con tarjeta ya tiene su plata separada.' : 'Agrega tu tarjeta de crédito en Tarjetas para empezar.'}</p>
   ${tot ? `<div class="acts"><button class="btn pri sm" data-a="aside-all">${ICON.check} Ya aparté todo</button></div>` : ''}</div>`;
   h += usdAlert();
+  h += inboxSection();
   h += newBox();
   h += favSection();
   h += splitSection();
@@ -454,7 +537,9 @@ function vAjustes() {
   const tr = trmInfo();
   h += `<div class="sec">Compras en dólares</div><div class="group plain"><div class="field"><label>TRM</label><input data-trm="v" inputmode="decimal" value="${esc(String(Math.round(tr.v * 100) / 100).replace('.', ','))}"></div><div class="field"><label>Margen %</label><input data-trm="m" inputmode="decimal" value="${esc(String(trmMargin()).replace('.', ','))}"></div></div><p class="foot">${tr.auto ? 'TRM oficial del ' + fShort(parseYmd(tr.date)) + ', se actualiza sola.' : settings().trmManual ? 'TRM escrita por ti. Bórrala para que vuelva a actualizarse sola.' : 'TRM aproximada; se actualiza sola cuando haya internet.'} El margen cubre la diferencia del banco y el 4x1000: con ${trmMargin()}%, US$ 10 ≈ ${money(usdToCop(10))}.</p>`;
   h += `<div class="sec">Datos</div><div class="group plain"><button class="row tap" data-a="backup"><span class="t"><b>Exportar respaldo</b><small>Archivo con todos tus datos</small></span>${ICON.chev}</button><button class="row tap" data-a="restore"><span class="t"><b>Restaurar respaldo</b></span>${ICON.chev}</button></div>`;
-  h += `<p class="foot">Tus datos viven solo en este iPhone${idb ? '' : ' (modo de respaldo: almacenamiento local)'}. La sincronización con la nube llegará después. Mientras tanto exporta un respaldo de vez en cuando.</p>`;
+  const ss = Sync.session;
+  h += `<div class="sec">Nube</div><div class="group plain">${ss ? `<div class="row"><span class="t"><b>${esc(ss.email || 'Conectada')}</b><small>${Sync.status ? 'Error: ' + esc(Sync.status) : Sync.lastOk ? 'Sincronizado ' + new Date(Sync.lastOk).toLocaleString('es-CO', {day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}) : 'Sin sincronizar aún'}</small></span></div><button class="row tap" data-a="sync-now"><span class="t"><b>Sincronizar ahora</b></span>${ICON.chev}</button><button class="row tap" data-a="sync-out"><span class="t"><b style="color:var(--red,#c0392b)">Cerrar sesión</b></span></button>` : `<button class="row tap" data-a="sync-login"><span class="t"><b>Activar copia en la nube</b><small>Tus datos a salvo y las alertas del banco por confirmar</small></span>${ICON.chev}</button>`}</div>`;
+  h += `<p class="foot">${ss ? 'Tus datos se guardan en este iPhone y en tu nube privada (Supabase). Si cambias de celular, entra con el mismo correo y vuelven.' : `Tus datos viven solo en este iPhone${idb ? '' : ' (modo de respaldo: almacenamiento local)'}. Activa la nube o exporta un respaldo de vez en cuando.`}</p>`;
   h += `<div class="sec">Soporte</div><div class="group plain"><button class="row tap" data-a="diag"><span class="t"><b>Diagnóstico de pantalla</b><small>Medidas para corregir las barras</small></span>${ICON.chev}</button></div>`;
   h += `<p class="foot" style="text-align:center;margin-top:24px">Finanzas ${VERSION} · ${esc(base.replace(/^https?:\/\//, ''))}</p>`;
   return h;
@@ -559,12 +644,21 @@ async function saveTx() {
   if (!prev) { t.createdAt = Date.now(); t.aside = false; }
   if (t.m !== 'tarjeta') t.aside = false;
   await put('tx', t);
+  if (inboxOpen && !prev) { Sync.inboxDone(inboxOpen); inboxOpen = null; }
   if (t.d && t.type !== 'ing') { const key = normMerchant(t.d); if (key) { const map = Object.assign({}, (S.meta.merch && S.meta.merch.map) || {}); map[key] = t.c; await setMeta('merch', {map}); } }
   closeSheet(); render();
   if (!prev && t.reimb) toast(`Registrado como pago de ${(S.tx.find(x => x.id === t.reimb) || {}).d || 'gasto compartido'}`);
   else if (!prev && t.fav) toast(`Favor guardado · cobrar el ${fShort(favDue(t))}`);
   else if (!prev && t.m === 'tarjeta' && t.type !== 'ing') { const cd = cardOf(t.k); const co = cd && stmtOf(cd, parseYmd(t.date)); toast(`Aparta ${money(t.a)} hoy${cd ? ' · pagas el ' + fShort(payOf(cd, co)) : ''}`); }
   else toast(prev ? 'Cambios guardados' : 'Guardado');
+}
+
+function loginSheet() {
+  return `<div class="sh-head"><button class="l" data-a="sheet-close">Cancelar</button><b>Nube</b><span></span></div>
+  <p class="foot" style="margin:0 4px 12px">Crea tu cuenta una sola vez con tu correo y una contraseña. Después solo tocas Entrar.</p>
+  <div class="group plain"><div class="field"><label>Correo</label><input id="lemail" type="email" autocomplete="username" autocapitalize="off" inputmode="email"></div><div class="field"><label>Contraseña</label><input id="lpass" type="password" autocomplete="current-password"></div></div>
+  <div class="acts" style="display:flex;gap:8px;margin:12px 0"><button class="btn pri" style="flex:1" data-a="login-go">Entrar</button><button class="btn" style="flex:1" data-a="signup-go">Crear cuenta</button></div>
+  <p class="foot" id="lmsg"></p>`;
 }
 
 /* ---------- hoja de tarjeta ---------- */
@@ -696,6 +790,21 @@ document.addEventListener('click', async e => {
     }
     case 'new': openTx(); break;
     case 'new-fav': openTx({fav: true}); break;
+    case 'inbox-ok': { const x = S.inbox.find(i => i.id === id); if (x) { inboxOpen = x.id; openSmsConfirm(x.raw); const prevClose = sheetClose; sheetClose = () => { prevClose && prevClose(); setTimeout(() => { inboxOpen = null; }, 0); }; } break; }
+    case 'inbox-skip': { await Sync.inboxDone(id); render(); toast('Descartada'); break; }
+    case 'sync-now': { toast('Sincronizando…'); await Sync.run(); render(); toast(Sync.status ? 'No se pudo: ' + Sync.status : 'Listo, todo sincronizado'); break; }
+    case 'sync-out': { Sync.signOut(); render(); toast('Sesión cerrada. Tus datos siguen en este iPhone.'); break; }
+    case 'sync-login': openSheet(loginSheet()); break;
+    case 'login-go': case 'signup-go': {
+      const em = ($('#lemail').value || '').trim(), pw = $('#lpass').value || '', msg = $('#lmsg');
+      if (!/.+@.+\..+/.test(em) || pw.length < 8) { msg.textContent = 'Escribe tu correo y una contraseña de mínimo 8 caracteres.'; break; }
+      msg.textContent = 'Un momento…';
+      try {
+        if (a === 'signup-go') { const ok = await Sync.signUp(em, pw); if (!ok) { msg.innerHTML = '<b>Revisa tu correo</b> y toca el enlace de confirmación (se abre en Safari, no importa lo que muestre). Luego vuelve aquí y toca <b>Entrar</b>.'; break; } }
+        else await Sync.signIn(em, pw);
+        closeSheet(); toast('Nube activada. Subiendo tus datos…'); await Sync.run(); render(); toast(Sync.status ? 'No se pudo: ' + Sync.status : 'Listo, tus datos están en la nube');
+      } catch (e) { msg.textContent = /confirm/i.test(e.message) ? 'Aún no confirmas el correo. Abre el enlace que te llegó y vuelve a tocar Entrar.' : /invalid/i.test(e.message) ? 'Correo o contraseña incorrectos.' : 'No se pudo: ' + e.message; }
+      break; }
     case 'split-recv': { const t = S.tx.find(x => x.id === id); if (t) { const each = t.ppl > 1 ? Math.round((t.a - myShare(t)) / (t.ppl - 1)) : owedOf(t); openTx({type: 'ing', a: Math.min(each, owedOf(t)), reimb: t.id, d: 'Pago ' + (t.d || 'compartido')}); } break; }
     case 'fav-paid': { const t = S.tx.find(x => x.id === id); if (t) { t.cobrado = true; t.cobradoAt = ymd(today()); await put('tx', t); render(); toast(`Cobrado ${money(t.a)}`, async () => { t.cobrado = false; await put('tx', t); render(); }); } break; }
     case 'mo': month = new Date(month.getFullYear(), month.getMonth() + (+b.dataset.n), 1); render(); break;
@@ -832,6 +941,9 @@ async function handleIncoming() {
   route();
   await handleIncoming();
   refreshTRM();
+  Sync.run();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') Sync.run(); });
+  addEventListener('online', () => Sync.run());
   if ('serviceWorker' in navigator && window.isSecureContext) {
     const had = !!navigator.serviceWorker.controller;
     let reloaded = false;
