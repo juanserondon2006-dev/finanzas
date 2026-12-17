@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -27,6 +27,7 @@ const ICON = {
   clip: '<svg viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg>',
   card: '<svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19"/></svg>',
+  users: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M16 14.6c2.9.2 5 2.2 5 5.4"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   fav: '<svg viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg>'
 };
@@ -299,7 +300,7 @@ const cardOf = id => S.cards.find(c => c.id === id);
 function txRow(t, opts = {}) {
   const ct = catOf(t.c), cd = t.k && cardOf(t.k), ing = t.type === 'ing';
   const sub = [opts.date ? fShort(parseYmd(t.date)) : '', t.fav ? 'Favor ' + (t.who || 'Papás') : '', t.m === 'tarjeta' ? (cd ? cd.n : 'Tarjeta') + (+t.q > 1 ? ' · ' + t.q + ' cuotas' : '') : METHODS_SHORT[t.m] || '', !t.fav && t.d && t.d !== ct.n ? ct.n : ''].filter(Boolean).join(' · ');
-  const row = `<button class="row tap" data-a="tx-edit" data-id="${t.id}">${t.fav ? `<span class="ico" style="background:var(--c1)">${ICON.fav}</span>` : `<span class="ico" style="background:${catColor(t.c)}">${esc(ct.e || ct.n[0])}</span>`}<span class="t"><b>${esc(t.d || (t.fav ? 'Favor' : ct.n))}</b><small>${esc(sub)}</small></span><span class="v num ${ing ? 'inc' : ''}">${ing ? '+' : ''}${money(t.a)}${t.usd ? `<small>${fmtUsd(t.usd)}</small>` : ''}${t.fav ? `<small style="color:${t.cobrado ? 'var(--good)' : 'var(--warn)'}">favor · ${t.cobrado ? 'cobrado' : 'por cobrar'}</small>` : t.m === 'tarjeta' && !ing && !t.aside ? '<small style="color:var(--warn)">por apartar</small>' : ''}</span></button>`;
+  const row = `<button class="row tap" data-a="tx-edit" data-id="${t.id}">${t.fav ? `<span class="ico" style="background:var(--c1)">${ICON.fav}</span>` : `<span class="ico" style="background:${catColor(t.c)}">${esc(ct.e || ct.n[0])}</span>`}<span class="t"><b>${esc(t.d || (t.fav ? 'Favor' : ct.n))}</b><small>${esc(sub)}</small></span><span class="v num ${ing ? 'inc' : ''}">${ing ? '+' : ''}${money(t.a)}${t.usd ? `<small>${fmtUsd(t.usd)}</small>` : ''}${t.split ? `<small style="color:${owedOf(t) ? 'var(--warn)' : 'var(--good)'}">tu parte ${money(myShare(t))}</small>` : t.reimb ? '<small>reembolso</small>' : ''}${t.fav ? `<small style="color:${t.cobrado ? 'var(--good)' : 'var(--warn)'}">favor · ${t.cobrado ? 'cobrado' : 'por cobrar'}</small>` : t.m === 'tarjeta' && !ing && !t.aside ? '<small style="color:var(--warn)">por apartar</small>' : ''}</span></button>`;
   return opts.swipe ? `<div class="swipe" data-id="${t.id}"><button class="del" data-a="tx-del" data-id="${t.id}">Borrar</button>${row}</div>` : row;
 }
 function ring(p, over) {
@@ -307,10 +308,20 @@ function ring(p, over) {
   return `<svg class="ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="${r}" stroke="var(--glass2)" stroke-width="7"/><circle cx="32" cy="32" r="${r}" stroke="${over ? 'var(--bad)' : 'var(--acc)'}" stroke-width="7" stroke-dasharray="${(c * v).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 32 32)"/><text x="32" y="37" text-anchor="middle" font-size="14" font-weight="700" fill="currentColor" stroke="none">${Math.round(p * 100)}%</text></svg>`;
 }
 function monthTx(d) { const k = d.getFullYear() + '-' + pad(d.getMonth() + 1); return live('tx').filter(t => t.date.startsWith(k)); }
+/* gastos compartidos: al presupuesto va solo mi parte; lo que pagan los demás llega como reembolso (tx de ingreso con reimb) */
+const myShare = t => t.split ? Math.min(+t.a || 0, +t.mine || 0) : (+t.a || 0);
+const recvOf = t => live('tx').filter(x => x.reimb === t.id).reduce((a, x) => a + (+x.a || 0), 0);
+const owedOf = t => Math.max(0, (+t.a || 0) - myShare(t) - recvOf(t));
+const pendingSplits = () => live('tx').filter(t => t.split && owedOf(t) > 0).sort((a, b) => b.date.localeCompare(a.date));
+function splitSection() {
+  const ss = pendingSplits(); if (!ss.length) return '';
+  const tot = ss.reduce((a, t) => a + owedOf(t), 0);
+  return `<div class="sec">Te deben de gastos compartidos<b class="num">${money(tot)}</b></div><div class="group">${ss.map(t => `<div class="row"><span class="ico" style="background:var(--c3)">${ICON.users}</span><span class="t"><b>${esc(t.d || 'Gasto compartido')}</b><small>${fShort(parseYmd(t.date))} · total ${money(t.a)} · tu parte ${money(myShare(t))}${recvOf(t) ? ' · recibido ' + money(recvOf(t)) : ''}</small></span><span class="v num">${money(owedOf(t))}</span><button class="btn sm" data-a="split-recv" data-id="${t.id}">Recibí</button></div>`).join('')}</div><p class="foot">Cuando te transfieran, toca Recibí (o al confirmar el aviso de la transferencia elige el gasto). Esa plata no cuenta como ingreso: pásala al bolsillo donde apartaste la tarjeta.</p>`;
+}
 function monthStats(d) {
-  const txs = monthTx(d), exp = txs.filter(t => t.type !== 'ing' && !t.fav && t.src !== 'inicial'), inc = txs.filter(t => t.type === 'ing');
-  const spent = exp.reduce((a, t) => a + (+t.a || 0), 0), income = inc.reduce((a, t) => a + (+t.a || 0), 0);
-  const byCat = {}; exp.forEach(t => byCat[t.c] = (byCat[t.c] || 0) + (+t.a || 0));
+  const txs = monthTx(d), exp = txs.filter(t => t.type !== 'ing' && !t.fav && t.src !== 'inicial'), inc = txs.filter(t => t.type === 'ing' && !t.reimb);
+  const spent = exp.reduce((a, t) => a + myShare(t), 0), income = inc.reduce((a, t) => a + (+t.a || 0), 0);
+  const byCat = {}; exp.forEach(t => byCat[t.c] = (byCat[t.c] || 0) + myShare(t));
   const bud = live('cats').reduce((a, c) => a + (+c.b || 0), 0);
   return {txs, exp, spent, income, byCat, bud};
 }
@@ -357,6 +368,7 @@ function vInicio() {
   h += usdAlert();
   h += newBox();
   h += favSection();
+  h += splitSection();
   if (pend.length) h += `<div class="sec">Por apartar<b>toca ✓ al separarla</b></div><div class="group">${pend.slice(0, 6).map(t => { const ct = catOf(t.c), cd = cardOf(t.k); return `<div class="row"><span class="ico" style="background:${catColor(t.c)}">${esc(ct.e)}</span><span class="t"><b>${esc(t.d || ct.n)}</b><small>${fShort(parseYmd(t.date))} · ${esc(cd ? cd.n : '')}${+t.q > 1 ? ' · ' + t.q + ' cuotas' : ''}</small></span><span class="v num">${money(t.a)}</span><button class="okbtn" data-a="aside" data-id="${t.id}" aria-label="Marcar como apartado">${ICON.check}</button></div>`; }).join('')}</div>${pend.length > 6 ? `<p class="foot">Y ${pend.length - 6} más.</p>` : ''}`;
   // próximos pagos
   const pays = [];
@@ -487,24 +499,25 @@ $('#scrim').addEventListener('click', closeSheet);
 let draft = null;
 function newDraft(p = {}) {
   const cards = live('cards');
-  return Object.assign({id: null, type: 'exp', a: 0, c: guessCat(''), m: 'tarjeta', k: cards[0] ? cards[0].id : '', q: 1, date: ymd(today()), d: '', src: 'manual', raw: '', cur: 'COP', usd: 0, si: false, fav: false, who: (S.meta.settings && S.meta.settings.favWho) || 'Papás'}, p);
+  return Object.assign({id: null, type: 'exp', a: 0, c: guessCat(''), m: 'tarjeta', k: cards[0] ? cards[0].id : '', q: 1, date: ymd(today()), d: '', src: 'manual', raw: '', cur: 'COP', usd: 0, si: false, split: false, mine: 0, ppl: 0, reimb: '', fav: false, who: (S.meta.settings && S.meta.settings.favWho) || 'Papás'}, p);
 }
 function txHint() {
   const d = draft;
-  if (d.type === 'ing') return '';
+  if (d.type === 'ing') { const sp = d.reimb && S.tx.find(t => t.id === d.reimb); return sp ? `<div class="hint">Pago de <b>${esc(sp.d || 'gasto compartido')}</b>: no cuenta como ingreso. Pásalo al bolsillo donde apartaste la tarjeta.</div>` : ''; }
   if (d.fav) {
     const due = favDue({date: d.date || ymd(today()), m: d.m, k: d.k}), cd = d.m === 'tarjeta' && cardOf(d.k);
     return `<div class="hint"><b>No lo apartes.</b> ${esc(d.who || 'Papás')} te lo devuelve${cd ? ' el día del pago de la tarjeta' : ''}: cobrar el ${fShort(due)}.${cd ? ' Cóbrales temprano ese día: si no llega a tiempo, el pago sale de tu plata.' : ''} No cuenta en tu presupuesto.</div>`;
   }
-  if (d.m !== 'tarjeta') return '';
+  if (d.m !== 'tarjeta') return d.split && d.a ? `<div class="hint">Al presupuesto solo va tu parte (${money(Math.min(d.a, d.mine || 0))}). Te deben ${money(Math.max(0, d.a - (d.mine || 0)))}.</div>` : '';
   const cd = cardOf(d.k);
   if (!cd) return `<div class="hint warn">Agrega tu tarjeta en Tarjetas para saber en qué corte cae esta compra.</div>`;
   const co = stmtOf(cd, parseYmd(d.date || ymd(today())));
   const q = Math.max(1, +d.q || 1), cuota = cuotaOf({a: d.a, q, si: d.si}, cd), total = cuota * q;
   let cuotasTxt = '';
   if (q > 1) cuotasTxt = d.si ? `<br>${q} cuotas sin intereses de ${money(cuota)}.` : +cd.tasa ? `<br>${q} cuotas de unos ${money(cuota)}: pagarás ${money(total)} en total, <b>${money(total - (d.a || 0))} de intereses</b> (tasa ${String(cd.tasa).replace('.', ',')}% mensual).` : `<br>${q} cuotas de ${money((d.a || 0) / q)} más intereses. Escribe la tasa de tu tarjeta en Tarjetas para calcularlos.`;
+  const splitTxt = d.split && d.a ? `<br>Al presupuesto solo va tu parte (${money(Math.min(d.a, d.mine || 0))}). Te deben ${money(Math.max(0, d.a - (d.mine || 0)))}: cuando te transfieran, esa plata también va al bolsillo.` : '';
   const usdTxt = d.cur === 'USD' ? `<br><b>Compra en dólares:</b> muchos bancos la pasan solos a 36 cuotas. Cámbiala a 1 cuota en la app del banco antes del corte del ${fShort(co)}.` : '';
-  return `<div class="hint"><b>Aparta ${d.a ? money(d.a) : 'el valor'} hoy.</b> Entra al corte del ${fShort(co)} y lo pagas el ${fShort(payOf(cd, co))}.${cuotasTxt}${usdTxt}</div>`;
+  return `<div class="hint"><b>Aparta ${d.a ? money(d.a) : 'el valor'} hoy.</b> Entra al corte del ${fShort(co)} y lo pagas el ${fShort(payOf(cd, co))}.${cuotasTxt}${splitTxt}${usdTxt}</div>`;
 }
 const usdLine = () => `≈ <b>${money(draft.a)}</b> · TRM ${money(trmInfo().v)} + ${trmMargin()}%`;
 function txSheet() {
@@ -518,6 +531,8 @@ function txSheet() {
   h += `<div class="amt"><span>${usd ? 'US$' : '$'}</span><input id="fa" inputmode="decimal" placeholder="0" value="${usd ? (d.usd ? String(d.usd).replace('.', ',') : '') : groupDigits(d.a)}" autocomplete="off" enterkeyhint="done"></div>`;
   if (d.type !== 'ing') h += `<div class="curbar"><div class="seg sm">${[['COP', 'Pesos'], ['USD', 'Dólares']].map(([v, n]) => `<button class="${d.cur === v ? 'on' : ''}" data-a="f" data-f="cur" data-v="${v}">${n}</button>`).join('')}</div><span id="usdConv">${usd ? usdLine() : ''}</span></div>`;
   if (d.type !== 'ing') h += `<div class="group plain glass" style="margin-top:4px"><div class="field"><label style="width:auto;flex:1">Es un favor <small style="color:var(--mute);font-size:13px">(me lo devuelven)</small></label><button class="switch ${d.fav ? 'on' : ''}" data-a="f" data-f="fav" data-v="${d.fav ? '' : '1'}" aria-label="Es un favor"><i></i></button></div>${d.fav ? `<div class="field"><label>¿Quién paga?</label><input id="fwho" value="${esc(d.who)}" placeholder="Papás" autocomplete="off"></div>` : ''}</div>`;
+  if (d.type !== 'ing' && !d.fav) h += `<div class="group plain glass" style="margin-top:8px"><div class="field"><label style="width:auto;flex:1">Gasto compartido <small style="color:var(--mute);font-size:13px">(asado, cuentas)</small></label><button class="switch ${d.split ? 'on' : ''}" data-a="f" data-f="split" data-v="${d.split ? '' : '1'}" aria-label="Gasto compartido"><i></i></button></div>${d.split ? `<div class="field"><label>Entre cuántos</label><input id="fppl" inputmode="numeric" value="${d.ppl || ''}" placeholder="Ej. 5"></div><div class="field"><label>Mi parte</label><input id="fmine" inputmode="numeric" value="${groupDigits(d.mine)}" placeholder="0"></div>` : ''}</div>`;
+  if (d.type === 'ing') { const ss = live('tx').filter(t => t.split && (owedOf(t) > 0 || t.id === d.reimb)); if (ss.length) h += `<div class="lbl2">¿Es el pago de un gasto compartido?</div><div class="chips"><button class="${!d.reimb ? 'on' : ''}" data-a="f" data-f="reimb" data-v="">No, es ingreso</button>${ss.map(t => `<button class="${d.reimb === t.id ? 'on' : ''}" data-a="f" data-f="reimb" data-v="${t.id}">${esc(t.d || 'Compartido')} · faltan ${money(owedOf(t))}</button>`).join('')}</div>`; }
   if (d.type !== 'ing') {
     if (!d.fav) h += `<div class="lbl2">Categoría</div><div class="chips">${cats.map(c => `<button class="${d.c === c.id ? 'on' : ''}" data-a="f" data-f="c" data-v="${c.id}">${esc(c.e)} ${esc(c.n)}</button>`).join('')}</div>`;
 
@@ -538,7 +553,7 @@ function refreshTxSheet() { const st = $('#sheetBody').scrollTop; $('#sheetBody'
 async function saveTx() {
   const d = draft; if (!d || !(d.a > 0)) return;
   const prev = d.id && S.tx.find(t => t.id === d.id);
-  const t = Object.assign({}, prev || {}, {id: d.id || uid(), type: d.type, a: Math.round(d.a * 100) / 100, c: d.type === 'ing' ? 'ing' : d.c, m: d.type === 'ing' ? 'transferencia' : d.m, k: d.type !== 'ing' && d.m === 'tarjeta' ? d.k : '', q: d.type !== 'ing' && d.m === 'tarjeta' ? Math.max(1, +d.q || 1) : 1, date: d.date || ymd(today()), d: (d.d || '').trim(), src: prev ? prev.src : d.src, raw: prev ? prev.raw : d.raw, usd: d.cur === 'USD' ? d.usd : 0, trm: d.cur === 'USD' ? Math.round(trmEff()) : 0, si: !!d.si, fav: d.type !== 'ing' && !!d.fav, who: d.fav ? ((d.who || '').trim() || 'Papás') : ''});
+  const t = Object.assign({}, prev || {}, {id: d.id || uid(), type: d.type, a: Math.round(d.a * 100) / 100, c: d.type === 'ing' ? 'ing' : d.c, m: d.type === 'ing' ? 'transferencia' : d.m, k: d.type !== 'ing' && d.m === 'tarjeta' ? d.k : '', q: d.type !== 'ing' && d.m === 'tarjeta' ? Math.max(1, +d.q || 1) : 1, date: d.date || ymd(today()), d: (d.d || '').trim(), src: prev ? prev.src : d.src, raw: prev ? prev.raw : d.raw, usd: d.cur === 'USD' ? d.usd : 0, trm: d.cur === 'USD' ? Math.round(trmEff()) : 0, si: !!d.si, split: d.type !== 'ing' && !d.fav && !!d.split && (d.mine || 0) < d.a, mine: d.split ? Math.max(0, d.mine || 0) : 0, ppl: d.split ? d.ppl || 0 : 0, reimb: d.type === 'ing' ? d.reimb || '' : '', fav: d.type !== 'ing' && !!d.fav, who: d.fav ? ((d.who || '').trim() || 'Papás') : ''});
   if (!t.fav) t.cobrado = false;
   if (t.fav && t.who) await setMeta('settings', Object.assign({}, settings(), {favWho: t.who}));
   if (!prev) { t.createdAt = Date.now(); t.aside = false; }
@@ -546,7 +561,8 @@ async function saveTx() {
   await put('tx', t);
   if (t.d && t.type !== 'ing') { const key = normMerchant(t.d); if (key) { const map = Object.assign({}, (S.meta.merch && S.meta.merch.map) || {}); map[key] = t.c; await setMeta('merch', {map}); } }
   closeSheet(); render();
-  if (!prev && t.fav) toast(`Favor guardado · cobrar el ${fShort(favDue(t))}`);
+  if (!prev && t.reimb) toast(`Registrado como pago de ${(S.tx.find(x => x.id === t.reimb) || {}).d || 'gasto compartido'}`);
+  else if (!prev && t.fav) toast(`Favor guardado · cobrar el ${fShort(favDue(t))}`);
   else if (!prev && t.m === 'tarjeta' && t.type !== 'ing') { const cd = cardOf(t.k); const co = cd && stmtOf(cd, parseYmd(t.date)); toast(`Aparta ${money(t.a)} hoy${cd ? ' · pagas el ' + fShort(payOf(cd, co)) : ''}`); }
   else toast(prev ? 'Cambios guardados' : 'Guardado');
 }
@@ -680,12 +696,13 @@ document.addEventListener('click', async e => {
     }
     case 'new': openTx(); break;
     case 'new-fav': openTx({fav: true}); break;
+    case 'split-recv': { const t = S.tx.find(x => x.id === id); if (t) { const each = t.ppl > 1 ? Math.round((t.a - myShare(t)) / (t.ppl - 1)) : owedOf(t); openTx({type: 'ing', a: Math.min(each, owedOf(t)), reimb: t.id, d: 'Pago ' + (t.d || 'compartido')}); } break; }
     case 'fav-paid': { const t = S.tx.find(x => x.id === id); if (t) { t.cobrado = true; t.cobradoAt = ymd(today()); await put('tx', t); render(); toast(`Cobrado ${money(t.a)}`, async () => { t.cobrado = false; await put('tx', t); render(); }); } break; }
     case 'mo': month = new Date(month.getFullYear(), month.getMonth() + (+b.dataset.n), 1); render(); break;
-    case 'tx-edit': { const t = S.tx.find(x => x.id === id); if (t) openTx({id: t.id, type: t.type || 'exp', a: t.a, c: t.c, m: t.m || 'efectivo', k: t.k || '', q: t.q || 1, date: t.date, d: t.d || '', src: t.src || 'manual', raw: t.raw || '', cur: t.usd ? 'USD' : 'COP', usd: t.usd || 0, si: !!t.si, fav: !!t.fav, who: t.who || 'Papás'}); break; }
+    case 'tx-edit': { const t = S.tx.find(x => x.id === id); if (t) openTx({id: t.id, type: t.type || 'exp', a: t.a, c: t.c, m: t.m || 'efectivo', k: t.k || '', q: t.q || 1, date: t.date, d: t.d || '', src: t.src || 'manual', raw: t.raw || '', cur: t.usd ? 'USD' : 'COP', usd: t.usd || 0, si: !!t.si, split: !!t.split, mine: t.mine || 0, ppl: t.ppl || 0, reimb: t.reimb || '', fav: !!t.fav, who: t.who || 'Papás'}); break; }
     case 'tx-del': { const t = S.tx.find(x => x.id === id); if (!t) break; await remove('tx', id); if (draft) closeSheet(); render(); toast('Movimiento borrado', async () => { t.deleted = false; await put('tx', t); render(); }); break; }
     case 'tx-save': await saveTx(); break;
-    case 'f': { const f = b.dataset.f, v = (f === 'fav' || f === 'si') ? !!b.dataset.v : b.dataset.v; draft[f] = v; if (f === 'cur') { if (v === 'USD') { draft.usd = 0; draft.a = 0; draft.q = 1; } else { draft.usd = 0; } } if (f === 'c') draft.catTouched = true; if (f === 'type' && v === 'exp' && draft.c === 'ing') draft.c = guessCat(draft.d); if (f === 'm' && v === 'tarjeta' && !draft.k) draft.k = (live('cards')[0] || {}).id || ''; refreshTxSheet(); break; }
+    case 'f': { const f = b.dataset.f, v = (f === 'fav' || f === 'si' || f === 'split') ? !!b.dataset.v : b.dataset.v; draft[f] = v; if (f === 'fav' && v) draft.split = false; if (f === 'split' && v && !draft.mine) { draft.ppl = draft.ppl || 0; } if (f === 'cur') { if (v === 'USD') { draft.usd = 0; draft.a = 0; draft.q = 1; } else { draft.usd = 0; } } if (f === 'c') draft.catTouched = true; if (f === 'type' && v === 'exp' && draft.c === 'ing') draft.c = guessCat(draft.d); if (f === 'm' && v === 'tarjeta' && !draft.k) draft.k = (live('cards')[0] || {}).id || ''; refreshTxSheet(); break; }
     case 'q': draft.q = Math.max(1, Math.min(48, (+draft.q || 1) + (+b.dataset.n))); refreshTxSheet(); break;
     case 'aside': { const t = S.tx.find(x => x.id === id); if (t) { t.aside = true; await put('tx', t); render(); toast('Listo, ' + money(t.a) + ' apartado', async () => { t.aside = false; await put('tx', t); render(); }); } break; }
     case 'aside-all': { const p = toSetAside(); p.forEach(t => t.aside = true); await putMany('tx', p); render(); toast('Todo apartado', async () => { p.forEach(t => t.aside = false); await putMany('tx', p); render(); }); break; }
@@ -747,7 +764,12 @@ document.addEventListener('input', e => {
     const n = parseFloat((i || '0') + (f ? '.' + f.slice(0, 2) : '')) || 0;
     if (draft.cur === 'USD') { draft.usd = n; draft.a = usdToCop(n); const u = $('#usdConv'); if (u) u.innerHTML = usdLine(); } else draft.a = n;
     el.value = (i ? (+i).toLocaleString('es-CO') : '') + (hasDec ? ',' + (f || '').slice(0, 2) : '');
+    if (draft.split && draft.ppl > 0) { draft.mine = Math.round(draft.a / draft.ppl); const m = $('#fmine'); if (m) m.value = groupDigits(draft.mine); }
     fitAmt(el); $('#txSave').disabled = !(n > 0); $('#txHint').innerHTML = txHint();
+  } else if ((el.id === 'fppl' || el.id === 'fmine') && draft) {
+    if (el.id === 'fppl') { draft.ppl = Math.max(0, parseInt(el.value.replace(/\D/g, '')) || 0); if (draft.ppl > 0 && draft.a) { draft.mine = Math.round(draft.a / draft.ppl); const m = $('#fmine'); if (m) m.value = groupDigits(draft.mine); } }
+    else { draft.mine = parseAmount(el.value.replace(/\./g, '')); el.value = groupDigits(draft.mine); }
+    $('#txHint').innerHTML = txHint();
   } else if (el.id === 'fwho' && draft) { draft.who = el.value; $('#txHint').innerHTML = txHint(); }
   else if (el.id === 'fd' && draft) {
     draft.d = el.value;
