@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -532,6 +532,8 @@ function vPres() {
   h += `</div>`;
   const other = Object.keys(ms.byCat).filter(id => !cats.some(c => c.id === id)).reduce((a, id) => a + ms.byCat[id], 0);
   if (other) h += `<p class="foot">${money(other)} en categorías borradas.</p>`;
+  const byWith = {}; live('tx').forEach(t => { if (t.type === 'ing' || t.fav || t.src === 'inicial' || !t.with || String(t.date).slice(0, 7) !== ymd(month).slice(0, 7)) return; byWith[t.with] = (byWith[t.with] || 0) + myShare(t); });
+  if (Object.keys(byWith).length) h += `<div class="sec">Con quién gastas este mes</div><div class="group">${WITH.filter(w => byWith[w.id]).map(w => `<div class="row"><span class="ico" style="background:var(--c3)">${w.e}</span><span class="t"><b>${w.n}</b><small>${ms.spent ? Math.round(byWith[w.id] / ms.spent * 100) + '% de lo gastado' : ''}</small></span><span class="v num">${money(byWith[w.id])}</span></div>`).join('')}</div>`;
   h += `<p class="foot">Guía sencilla: 50% necesidades, 30% gustos, 20% ahorro e inversión. Págate primero: separa el ahorro apenas recibes el sueldo.</p>`;
   return h;
 }
@@ -591,9 +593,10 @@ $('#scrim').addEventListener('click', closeSheet);
 
 /* ---------- formulario de movimiento ---------- */
 let draft = null;
+const WITH = [{id: '', n: 'Solo', e: '🙋'}, {id: 'novia', n: 'Novia', e: '❤️'}, {id: 'amigos', n: 'Amigos', e: '🍻'}, {id: 'familia', n: 'Familia', e: '🏡'}];
 function newDraft(p = {}) {
   const cards = live('cards');
-  return Object.assign({id: null, type: 'exp', a: 0, c: guessCat(''), m: 'tarjeta', k: cards[0] ? cards[0].id : '', q: 1, date: ymd(today()), d: '', src: 'manual', raw: '', cur: 'COP', usd: 0, si: false, split: false, mine: 0, ppl: 0, reimb: '', fav: false, who: (S.meta.settings && S.meta.settings.favWho) || 'Papás'}, p);
+  return Object.assign({id: null, type: 'exp', a: 0, c: guessCat(''), m: 'tarjeta', k: cards[0] ? cards[0].id : '', q: 1, date: ymd(today()), d: '', src: 'manual', raw: '', cur: 'COP', usd: 0, si: false, split: false, mine: 0, ppl: 0, reimb: '', with: '', fav: false, who: (S.meta.settings && S.meta.settings.favWho) || 'Papás'}, p);
 }
 function txHint() {
   const d = draft;
@@ -629,6 +632,7 @@ function txSheet() {
   if (d.type === 'ing') { const ss = live('tx').filter(t => t.split && (owedOf(t) > 0 || t.id === d.reimb)); if (ss.length) h += `<div class="lbl2">¿Es el pago de un gasto compartido?</div><div class="chips"><button class="${!d.reimb ? 'on' : ''}" data-a="f" data-f="reimb" data-v="">No, es ingreso</button>${ss.map(t => `<button class="${d.reimb === t.id ? 'on' : ''}" data-a="f" data-f="reimb" data-v="${t.id}">${esc(t.d || 'Compartido')} · faltan ${money(owedOf(t))}</button>`).join('')}</div>`; }
   if (d.type !== 'ing') {
     if (!d.fav) h += `<div class="lbl2">Categoría</div><div class="chips">${cats.map(c => `<button class="${d.c === c.id ? 'on' : ''}" data-a="f" data-f="c" data-v="${c.id}">${esc(c.e)} ${esc(c.n)}</button>`).join('')}</div>`;
+    if (!d.fav) h += `<div class="lbl2">¿Con quién?</div><div class="chips">${WITH.map(w => `<button class="${(d.with || '') === w.id ? 'on' : ''}" data-a="f" data-f="with" data-v="${w.id}">${w.e} ${w.n}</button>`).join('')}</div>`;
 
     h += `<div class="lbl2">Medio de pago</div><div class="seg">${Object.keys(METHODS).map(m => `<button class="${d.m === m ? 'on' : ''}" data-a="f" data-f="m" data-v="${m}">${METHODS_SHORT[m]}</button>`).join('')}</div>`;
     if (d.m === 'tarjeta') {
@@ -647,7 +651,7 @@ function refreshTxSheet() { const st = $('#sheetBody').scrollTop; $('#sheetBody'
 async function saveTx() {
   const d = draft; if (!d || !(d.a > 0)) return;
   const prev = d.id && S.tx.find(t => t.id === d.id);
-  const t = Object.assign({}, prev || {}, {id: d.id || uid(), type: d.type, a: Math.round(d.a * 100) / 100, c: d.type === 'ing' ? 'ing' : d.c, m: d.type === 'ing' ? 'transferencia' : d.m, k: d.type !== 'ing' && d.m === 'tarjeta' ? d.k : '', q: d.type !== 'ing' && d.m === 'tarjeta' ? Math.max(1, +d.q || 1) : 1, date: d.date || ymd(today()), d: (d.d || '').trim(), src: prev ? prev.src : d.src, raw: prev ? prev.raw : d.raw, usd: d.cur === 'USD' ? d.usd : 0, trm: d.cur === 'USD' ? Math.round(trmEff()) : 0, si: !!d.si, split: d.type !== 'ing' && !d.fav && !!d.split && (d.mine || 0) < d.a, mine: d.split ? Math.max(0, d.mine || 0) : 0, ppl: d.split ? d.ppl || 0 : 0, reimb: d.type === 'ing' ? d.reimb || '' : '', fav: d.type !== 'ing' && !!d.fav, who: d.fav ? ((d.who || '').trim() || 'Papás') : ''});
+  const t = Object.assign({}, prev || {}, {with: d.type === 'ing' || d.fav ? '' : (d.with || ''), id: d.id || uid(), type: d.type, a: Math.round(d.a * 100) / 100, c: d.type === 'ing' ? 'ing' : d.c, m: d.type === 'ing' ? 'transferencia' : d.m, k: d.type !== 'ing' && d.m === 'tarjeta' ? d.k : '', q: d.type !== 'ing' && d.m === 'tarjeta' ? Math.max(1, +d.q || 1) : 1, date: d.date || ymd(today()), d: (d.d || '').trim(), src: prev ? prev.src : d.src, raw: prev ? prev.raw : d.raw, usd: d.cur === 'USD' ? d.usd : 0, trm: d.cur === 'USD' ? Math.round(trmEff()) : 0, si: !!d.si, split: d.type !== 'ing' && !d.fav && !!d.split && (d.mine || 0) < d.a, mine: d.split ? Math.max(0, d.mine || 0) : 0, ppl: d.split ? d.ppl || 0 : 0, reimb: d.type === 'ing' ? d.reimb || '' : '', fav: d.type !== 'ing' && !!d.fav, who: d.fav ? ((d.who || '').trim() || 'Papás') : ''});
   if (!t.fav) t.cobrado = false;
   if (t.fav && t.who) await setMeta('settings', Object.assign({}, settings(), {favWho: t.who}));
   if (!prev) { t.createdAt = Date.now(); t.aside = false; }
@@ -817,7 +821,7 @@ document.addEventListener('click', async e => {
     case 'split-recv': { const t = S.tx.find(x => x.id === id); if (t) { const each = t.ppl > 1 ? Math.round((t.a - myShare(t)) / (t.ppl - 1)) : owedOf(t); openTx({type: 'ing', a: Math.min(each, owedOf(t)), reimb: t.id, d: 'Pago ' + (t.d || 'compartido')}); } break; }
     case 'fav-paid': { const t = S.tx.find(x => x.id === id); if (t) { t.cobrado = true; t.cobradoAt = ymd(today()); await put('tx', t); render(); toast(`Cobrado ${money(t.a)}`, async () => { t.cobrado = false; await put('tx', t); render(); }); } break; }
     case 'mo': month = new Date(month.getFullYear(), month.getMonth() + (+b.dataset.n), 1); render(); break;
-    case 'tx-edit': { const t = S.tx.find(x => x.id === id); if (t) openTx({id: t.id, type: t.type || 'exp', a: t.a, c: t.c, m: t.m || 'efectivo', k: t.k || '', q: t.q || 1, date: t.date, d: t.d || '', src: t.src || 'manual', raw: t.raw || '', cur: t.usd ? 'USD' : 'COP', usd: t.usd || 0, si: !!t.si, split: !!t.split, mine: t.mine || 0, ppl: t.ppl || 0, reimb: t.reimb || '', fav: !!t.fav, who: t.who || 'Papás'}); break; }
+    case 'tx-edit': { const t = S.tx.find(x => x.id === id); if (t) openTx({with: t.with || '', id: t.id, type: t.type || 'exp', a: t.a, c: t.c, m: t.m || 'efectivo', k: t.k || '', q: t.q || 1, date: t.date, d: t.d || '', src: t.src || 'manual', raw: t.raw || '', cur: t.usd ? 'USD' : 'COP', usd: t.usd || 0, si: !!t.si, split: !!t.split, mine: t.mine || 0, ppl: t.ppl || 0, reimb: t.reimb || '', fav: !!t.fav, who: t.who || 'Papás'}); break; }
     case 'tx-del': { const t = S.tx.find(x => x.id === id); if (!t) break; await remove('tx', id); if (draft) closeSheet(); render(); toast('Movimiento borrado', async () => { t.deleted = false; await put('tx', t); render(); }); break; }
     case 'tx-save': await saveTx(); break;
     case 'f': { const f = b.dataset.f, v = (f === 'fav' || f === 'si' || f === 'split') ? !!b.dataset.v : b.dataset.v; draft[f] = v; if (f === 'fav' && v) draft.split = false; if (f === 'split' && v && !draft.mine) { draft.ppl = draft.ppl || 0; } if (f === 'cur') { if (v === 'USD') { draft.usd = 0; draft.a = 0; draft.q = 1; } else { draft.usd = 0; } } if (f === 'c') draft.catTouched = true; if (f === 'type' && v === 'exp' && draft.c === 'ing') draft.c = guessCat(draft.d); if (f === 'm' && v === 'tarjeta' && !draft.k) draft.k = (live('cards')[0] || {}).id || ''; refreshTxSheet(); break; }
