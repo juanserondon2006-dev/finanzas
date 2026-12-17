@@ -260,3 +260,9 @@ html.shell #nav,html.shell #tabs,html.shell #sheetWrap,html.shell #toast{positio
 .switch i{position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.25);transition:transform .3s var(--ease)}
 .switch.on{background:var(--acc)}
 .switch.on i{transform:translateX(20px)}
+
+.curbar{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin:-8px 0 6px;font-size:14px;color:var(--mute)}
+.seg.sm{margin:0;width:170px}
+.seg.sm button{height:28px;font-size:13px}
+.cuorow{display:grid;grid-template-columns:minmax(0,1fr) 6.6em 4.2em 28px;gap:6px;align-items:center;margin-top:8px}
+.cuorow input{background:var(--field);border:.5px solid var(--line);border-radius:10px;height:42px;padding:0 10px;font-size:16px;outline:0;width:100%}

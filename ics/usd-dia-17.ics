@@ -1,0 +1,20 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Finanzas//Cuotas USD//ES
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+UID:finanzas-cuotas-usd-dia-17@finanzas
+DTSTAMP:20261217T000000Z
+DTSTART;VALUE=DATE:20270117
+DTEND;VALUE=DATE:20270118
+RRULE:FREQ=MONTHLY;BYMONTHDAY=17
+SUMMARY:Pasar a 1 cuota las compras en dólares
+DESCRIPTION:En 2 días es el corte de la tarjeta. Entra a la app del banco y cambia a 1 cuota las compras en dólares (Spotify, Claude...) que quedaron a 36.
+URL:https://juanserondon2006-dev.github.io/finanzas/#tarjetas
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Pasar a 1 cuota las compras en dólares
+TRIGGER:PT9H
+END:VALARM
+END:VEVENT
+END:VCALENDAR

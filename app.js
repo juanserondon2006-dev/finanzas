@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -98,6 +98,23 @@ const Sync = {
   async run() { /* pendiente: se activa cuando Juan cree el proyecto en Supabase */ }
 };
 
+/* ---------- dólares: TRM aproximada + margen del banco ---------- */
+const TRM_DEFAULT = 3507; // TRM del 14 dic 2026; se actualiza sola desde datos.gov.co cuando hay internet
+const trmInfo = () => S.meta.trm || {v: TRM_DEFAULT, date: '', auto: false};
+const trmMargin = () => { const m = settings().usdMargin; return m === undefined || m === '' ? 4 : +m; };
+const trmEff = () => (+trmInfo().v || TRM_DEFAULT) * (1 + trmMargin() / 100);
+const usdToCop = usd => Math.ceil((+usd || 0) * trmEff() / 100) * 100;
+const fmtUsd = n => 'US$ ' + (+n || 0).toLocaleString('es-CO', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+async function refreshTRM() {
+  const cur = trmInfo(); if (cur.date === ymd(today()) || settings().trmManual) return;
+  try {
+    const ctl = new AbortController(); setTimeout(() => ctl.abort(), 5000);
+    const r = await fetch('https://www.datos.gov.co/resource/32sa-8pi3.json?$limit=1&$order=vigenciadesde%20DESC', {signal: ctl.signal});
+    const row = (await r.json())[0], v = parseFloat(row && row.valor);
+    if (v > 1000) { await setMeta('trm', {v, date: ymd(today()), auto: true}); if (view === 'ajustes') render(); }
+  } catch (e) { /* sin internet: se usa la última TRM guardada */ }
+}
+
 /* ---------- formato de dinero ---------- */
 function money(n, opts = {}) {
   const cur = settings().cur || 'COP';
@@ -123,6 +140,12 @@ const groupDigits = v => { const n = Math.round(+v || 0); return n ? n.toLocaleS
 const corteOn = (cd, y, m) => new Date(y, m, Math.min(+cd.corte || 1, dim(y, m)));
 function stmtOf(cd, d) { let c = corteOn(cd, d.getFullYear(), d.getMonth()); if (d > c) c = corteOn(cd, d.getFullYear(), d.getMonth() + 1); return c; }
 function payOf(cd, c) { const p = +cd.pago || 1, y = c.getFullYear(), m = c.getMonth(); let x = new Date(y, m, Math.min(p, dim(y, m))); if (x <= c) x = new Date(y, m + 1, Math.min(p, dim(y, m + 1))); return x; }
+/* cuota mensual: con intereses (sistema francés con la tasa mensual de la tarjeta) salvo que sea sin interés o a 1 cuota */
+function cuotaOf(t, cd) {
+  const q = Math.max(1, Math.round(+t.q || 1)), P = +t.a || 0, i = (+((cd || {}).tasa) || 0) / 100;
+  if (q === 1 || t.si || !i) return P / q;
+  return P * i / (1 - Math.pow(1 + i, -q));
+}
 const isCardExp = t => t.type !== 'ing' && t.m === 'tarjeta' && t.k;
 function statements() {
   const res = {}, cards = live('cards'), pm = paidMap();
@@ -133,7 +156,7 @@ function statements() {
     for (let i = 0; i < q; i++) {
       const ci = i ? corteOn(cd, c0.getFullYear(), c0.getMonth() + i) : c0, key = ymd(ci);
       const st = res[t.k][key] || (res[t.k][key] = {key, card: cd, corte: ci, pay: payOf(cd, ci), amt: 0, n: 0, tx: []});
-      st.amt += (+t.a || 0) / q; st.n++; st.tx.push(t.id);
+      st.amt += cuotaOf(t, cd); st.n++; st.tx.push(t.id);
     }
   }
   for (const id in res) for (const k in res[id]) res[id][k].paid = !!pm[id + '|' + k];
@@ -201,6 +224,7 @@ function parseSMS(raw) {
   const dm = text.match(/\b(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})\b/);
   if (dm) { let y = +dm[3]; if (y < 100) y += 2000; const d = new Date(y, +dm[2] - 1, +dm[1]); if (!isNaN(d) && Math.abs(daysTo(d)) <= 60) r.date = ymd(d); }
   r.c = r.type === 'ing' ? 'ing' : guessCat(r.merchant);
+  if (/(?:USD|US\$|U\$S|d[oó]lares)/i.test(text)) { r.cur = 'USD'; r.usd = r.a; r.a = usdToCop(r.a); }
   return r;
 }
 function findDuplicate(d) {
@@ -275,7 +299,7 @@ const cardOf = id => S.cards.find(c => c.id === id);
 function txRow(t, opts = {}) {
   const ct = catOf(t.c), cd = t.k && cardOf(t.k), ing = t.type === 'ing';
   const sub = [opts.date ? fShort(parseYmd(t.date)) : '', t.fav ? 'Favor ' + (t.who || 'Papás') : '', t.m === 'tarjeta' ? (cd ? cd.n : 'Tarjeta') + (+t.q > 1 ? ' · ' + t.q + ' cuotas' : '') : METHODS_SHORT[t.m] || '', !t.fav && t.d && t.d !== ct.n ? ct.n : ''].filter(Boolean).join(' · ');
-  const row = `<button class="row tap" data-a="tx-edit" data-id="${t.id}">${t.fav ? `<span class="ico" style="background:var(--c1)">${ICON.fav}</span>` : `<span class="ico" style="background:${catColor(t.c)}">${esc(ct.e || ct.n[0])}</span>`}<span class="t"><b>${esc(t.d || (t.fav ? 'Favor' : ct.n))}</b><small>${esc(sub)}</small></span><span class="v num ${ing ? 'inc' : ''}">${ing ? '+' : ''}${money(t.a)}${t.fav ? `<small style="color:${t.cobrado ? 'var(--good)' : 'var(--warn)'}">favor · ${t.cobrado ? 'cobrado' : 'por cobrar'}</small>` : t.m === 'tarjeta' && !ing && !t.aside ? '<small style="color:var(--warn)">por apartar</small>' : ''}</span></button>`;
+  const row = `<button class="row tap" data-a="tx-edit" data-id="${t.id}">${t.fav ? `<span class="ico" style="background:var(--c1)">${ICON.fav}</span>` : `<span class="ico" style="background:${catColor(t.c)}">${esc(ct.e || ct.n[0])}</span>`}<span class="t"><b>${esc(t.d || (t.fav ? 'Favor' : ct.n))}</b><small>${esc(sub)}</small></span><span class="v num ${ing ? 'inc' : ''}">${ing ? '+' : ''}${money(t.a)}${t.usd ? `<small>${fmtUsd(t.usd)}</small>` : ''}${t.fav ? `<small style="color:${t.cobrado ? 'var(--good)' : 'var(--warn)'}">favor · ${t.cobrado ? 'cobrado' : 'por cobrar'}</small>` : t.m === 'tarjeta' && !ing && !t.aside ? '<small style="color:var(--warn)">por apartar</small>' : ''}</span></button>`;
   return opts.swipe ? `<div class="swipe" data-id="${t.id}"><button class="del" data-a="tx-del" data-id="${t.id}">Borrar</button>${row}</div>` : row;
 }
 function ring(p, over) {
@@ -284,13 +308,18 @@ function ring(p, over) {
 }
 function monthTx(d) { const k = d.getFullYear() + '-' + pad(d.getMonth() + 1); return live('tx').filter(t => t.date.startsWith(k)); }
 function monthStats(d) {
-  const txs = monthTx(d), exp = txs.filter(t => t.type !== 'ing' && !t.fav), inc = txs.filter(t => t.type === 'ing');
+  const txs = monthTx(d), exp = txs.filter(t => t.type !== 'ing' && !t.fav && t.src !== 'inicial'), inc = txs.filter(t => t.type === 'ing');
   const spent = exp.reduce((a, t) => a + (+t.a || 0), 0), income = inc.reduce((a, t) => a + (+t.a || 0), 0);
   const byCat = {}; exp.forEach(t => byCat[t.c] = (byCat[t.c] || 0) + (+t.a || 0));
   const bud = live('cats').reduce((a, c) => a + (+c.b || 0), 0);
   return {txs, exp, spent, income, byCat, bud};
 }
 /* favores: gastos que alguien te devuelve (no cuentan en el presupuesto ni en "Aparta hoy") */
+function usdAlert() {
+  const t0 = today(), out = [];
+  live('cards').forEach(cd => { const c = stmtOf(cd, t0), dl = daysTo(c); if (dl > 5) return; const us = live('tx').filter(t => t.k === cd.id && t.usd && ymd(stmtOf(cd, parseYmd(t.date))) === ymd(c)); if (us.length) out.push(`<b>${esc(cd.n)}</b>: corte ${dl === 0 ? 'hoy' : 'en ' + dl + ' día' + (dl > 1 ? 's' : '')} (${fShort(c)}). Pasa a 1 cuota ${us.map(t => esc(t.d || 'la compra') + ' ' + fmtUsd(t.usd)).join(', ')} en la app del banco.`); });
+  return out.length ? `<div class="hint warn" style="margin-top:14px">${out.join('<br>')}</div>` : '';
+}
 function favSection() {
   const fs = pendingFavs(); if (!fs.length) return '';
   const t0 = today(), tot = fs.reduce((a, t) => a + (+t.a || 0), 0), due = fs.filter(t => favDue(t) <= t0), dueTot = due.reduce((a, t) => a + (+t.a || 0), 0);
@@ -325,6 +354,7 @@ function vInicio() {
   h += `<div class="hero"><div class="lbl">Aparta hoy</div><div class="big ${tot ? '' : 'ok'}">${tot ? money(tot) : 'Todo apartado'}</div>
   <p>${tot ? `${pend.length} compra${pend.length > 1 ? 's' : ''} con tarjeta sin separar. Pásala${pend.length > 1 ? 's' : ''} hoy a tu bolsillo de ahorro, como si fuera débito.` : live('cards').length ? 'Cada compra con tarjeta ya tiene su plata separada.' : 'Agrega tu tarjeta de crédito en Tarjetas para empezar.'}</p>
   ${tot ? `<div class="acts"><button class="btn pri sm" data-a="aside-all">${ICON.check} Ya aparté todo</button></div>` : ''}</div>`;
+  h += usdAlert();
   h += newBox();
   h += favSection();
   if (pend.length) h += `<div class="sec">Por apartar<b>toca ✓ al separarla</b></div><div class="group">${pend.slice(0, 6).map(t => { const ct = catOf(t.c), cd = cardOf(t.k); return `<div class="row"><span class="ico" style="background:${catColor(t.c)}">${esc(ct.e)}</span><span class="t"><b>${esc(t.d || ct.n)}</b><small>${fShort(parseYmd(t.date))} · ${esc(cd ? cd.n : '')}${+t.q > 1 ? ' · ' + t.q + ' cuotas' : ''}</small></span><span class="v num">${money(t.a)}</span><button class="okbtn" data-a="aside" data-id="${t.id}" aria-label="Marcar como apartado">${ICON.check}</button></div>`; }).join('')}</div>${pend.length > 6 ? `<p class="foot">Y ${pend.length - 6} más.</p>` : ''}`;
@@ -373,7 +403,8 @@ function vTarjetas() {
     const pend = list.filter(s => !s.paid), paid = list.filter(s => s.paid).slice(-3);
     h += `<div class="sec">${esc(cd.n)}<button class="link" data-a="card-edit" data-id="${cd.id}">Editar</button></div>`;
     h += `<div class="ccard"><span class="chip"></span><span class="n">${esc(cd.n)}</span><span class="l4">•••• ${esc(cd.last4 || '····')}</span><span class="dd"><span>Corte<b>día ${esc(cd.corte)}</b></span><span>Pago<b>día ${esc(cd.pago)}</b></span></span></div>`;
-    h += `<div class="hint" style="margin-top:12px">Si compras hoy, entra al corte del <b>${fShort(cur)}</b> y lo pagas el <b>${fShort(payOf(cd, cur))}</b>.</div>`;
+    const rem = Math.max(1, (+cd.corte || 1) - 2);
+    h += `<div class="hint" style="margin-top:12px">Si compras hoy, entra al corte del <b>${fShort(cur)}</b> y lo pagas el <b>${fShort(payOf(cd, cur))}</b>.${+cd.tasa ? ` Tasa ${String(cd.tasa).replace('.', ',')}% mensual.` : ''}<br><a class="link" href="ics/usd-dia-${rem}.ics">Recordatorio mensual (día ${rem}): pasar a 1 cuota las compras en dólares</a></div>`;
     h += `<div class="group">${pend.length ? pend.map(s => { const tg = s.corte < t0 ? (s.pay < t0 ? '<span class="tag b">vencido</span>' : '<span class="tag w">cerrado</span>') : ymd(s.corte) === ymd(cur) ? '<span class="tag">ciclo actual</span>' : '<span class="tag">cuotas futuras</span>'; return `<div class="row"><span class="t"><b class="num">${money(s.amt)} ${tg}</b><small>Corte ${fShort(s.corte)} · pagar antes del ${fShort(s.pay)}</small></span><button class="btn sm" data-a="stmt-paid" data-id="${cd.id}" data-s="${s.key}">Pagado</button></div>`; }).join('') : '<div class="empty">Nada pendiente con esta tarjeta.</div>'}</div>`;
     if (paid.length) h += `<p class="foot">Pagados: ${paid.map(s => fShort(s.corte) + ' ' + money(s.amt)).join(' · ')} · <button class="link" data-a="stmt-undo" data-id="${cd.id}" data-s="${paid[paid.length - 1].key}">Deshacer último</button></p>`;
   });
@@ -408,6 +439,8 @@ function vAjustes() {
   const pal = palette();
   h += `<div class="sec">Apariencia</div><div class="group plain"><div class="pals">${PALETTES.map(p => `<button class="${p.id === pal.id ? 'on' : ''}" data-a="palette" data-v="${p.id}" aria-label="${p.n}" style="background:linear-gradient(135deg,${p.c[2]},${p.c[0]} 55%,${p.c[3]})">${ICON.check}</button>`).join('')}</div><div class="pal-name">${pal.n}</div><div style="padding:0 12px 8px"><div class="seg">${[['auto', 'Automático'], ['dark', 'Oscuro'], ['light', 'Claro']].map(([v, n]) => `<button class="${(st.theme || 'auto') === v ? 'on' : ''}" data-a="theme" data-v="${v}">${n}</button>`).join('')}</div></div></div>`;
   h += `<div class="sec">General</div><div class="group plain"><div class="field"><label>Moneda</label><select data-set="cur">${['COP', 'USD', 'EUR', 'MXN'].map(c => `<option ${st.cur === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div><button class="row tap" data-a="cats"><span class="t"><b>Categorías</b></span><span class="v" style="color:var(--mute)">${live('cats').length}</span>${ICON.chev}</button></div>`;
+  const tr = trmInfo();
+  h += `<div class="sec">Compras en dólares</div><div class="group plain"><div class="field"><label>TRM</label><input data-trm="v" inputmode="decimal" value="${esc(String(Math.round(tr.v * 100) / 100).replace('.', ','))}"></div><div class="field"><label>Margen %</label><input data-trm="m" inputmode="decimal" value="${esc(String(trmMargin()).replace('.', ','))}"></div></div><p class="foot">${tr.auto ? 'TRM oficial del ' + fShort(parseYmd(tr.date)) + ', se actualiza sola.' : settings().trmManual ? 'TRM escrita por ti. Bórrala para que vuelva a actualizarse sola.' : 'TRM aproximada; se actualiza sola cuando haya internet.'} El margen cubre la diferencia del banco y el 4x1000: con ${trmMargin()}%, US$ 10 ≈ ${money(usdToCop(10))}.</p>`;
   h += `<div class="sec">Datos</div><div class="group plain"><button class="row tap" data-a="backup"><span class="t"><b>Exportar respaldo</b><small>Archivo con todos tus datos</small></span>${ICON.chev}</button><button class="row tap" data-a="restore"><span class="t"><b>Restaurar respaldo</b></span>${ICON.chev}</button></div>`;
   h += `<p class="foot">Tus datos viven solo en este iPhone${idb ? '' : ' (modo de respaldo: almacenamiento local)'}. La sincronización con la nube llegará después. Mientras tanto exporta un respaldo de vez en cuando.</p>`;
   h += `<div class="sec">Soporte</div><div class="group plain"><button class="row tap" data-a="diag"><span class="t"><b>Diagnóstico de pantalla</b><small>Medidas para corregir las barras</small></span>${ICON.chev}</button></div>`;
@@ -454,7 +487,7 @@ $('#scrim').addEventListener('click', closeSheet);
 let draft = null;
 function newDraft(p = {}) {
   const cards = live('cards');
-  return Object.assign({id: null, type: 'exp', a: 0, c: guessCat(''), m: 'tarjeta', k: cards[0] ? cards[0].id : '', q: 1, date: ymd(today()), d: '', src: 'manual', raw: '', fav: false, who: (S.meta.settings && S.meta.settings.favWho) || 'Papás'}, p);
+  return Object.assign({id: null, type: 'exp', a: 0, c: guessCat(''), m: 'tarjeta', k: cards[0] ? cards[0].id : '', q: 1, date: ymd(today()), d: '', src: 'manual', raw: '', cur: 'COP', usd: 0, si: false, fav: false, who: (S.meta.settings && S.meta.settings.favWho) || 'Papás'}, p);
 }
 function txHint() {
   const d = draft;
@@ -467,9 +500,13 @@ function txHint() {
   const cd = cardOf(d.k);
   if (!cd) return `<div class="hint warn">Agrega tu tarjeta en Tarjetas para saber en qué corte cae esta compra.</div>`;
   const co = stmtOf(cd, parseYmd(d.date || ymd(today())));
-  const q = Math.max(1, +d.q || 1);
-  return `<div class="hint"><b>Aparta ${d.a ? money(d.a) : 'el valor'} hoy.</b> Entra al corte del ${fShort(co)} y lo pagas el ${fShort(payOf(cd, co))}.${q > 1 ? ` <br>En ${q} cuotas pagarás unos ${money((d.a || 0) / q)} al mes más intereses: apartar todo hoy evita que se coma tus próximos sueldos.` : ''}</div>`;
+  const q = Math.max(1, +d.q || 1), cuota = cuotaOf({a: d.a, q, si: d.si}, cd), total = cuota * q;
+  let cuotasTxt = '';
+  if (q > 1) cuotasTxt = d.si ? `<br>${q} cuotas sin intereses de ${money(cuota)}.` : +cd.tasa ? `<br>${q} cuotas de unos ${money(cuota)}: pagarás ${money(total)} en total, <b>${money(total - (d.a || 0))} de intereses</b> (tasa ${String(cd.tasa).replace('.', ',')}% mensual).` : `<br>${q} cuotas de ${money((d.a || 0) / q)} más intereses. Escribe la tasa de tu tarjeta en Tarjetas para calcularlos.`;
+  const usdTxt = d.cur === 'USD' ? `<br><b>Compra en dólares:</b> muchos bancos la pasan solos a 36 cuotas. Cámbiala a 1 cuota en la app del banco antes del corte del ${fShort(co)}.` : '';
+  return `<div class="hint"><b>Aparta ${d.a ? money(d.a) : 'el valor'} hoy.</b> Entra al corte del ${fShort(co)} y lo pagas el ${fShort(payOf(cd, co))}.${cuotasTxt}${usdTxt}</div>`;
 }
+const usdLine = () => `≈ <b>${money(draft.a)}</b> · TRM ${money(trmInfo().v)} + ${trmMargin()}%`;
 function txSheet() {
   const d = draft, cards = live('cards'), cats = live('cats').sort((a, b) => (a.o || 0) - (b.o || 0)), dup = d.src === 'sms' && !d.id && findDuplicate(d);
   const title = d.id ? 'Editar' : d.src === 'sms' ? 'Confirmar' : d.type === 'ing' ? 'Nuevo ingreso' : d.fav ? 'Nuevo favor' : 'Nuevo gasto';
@@ -477,7 +514,9 @@ function txSheet() {
   if (d.src === 'sms' && d.raw) h += `<div class="lbl2">Mensaje del banco</div><div class="sms">${esc(d.raw)}</div>`;
   if (dup) h += `<div class="hint warn">Ya tienes un movimiento igual el ${fShort(parseYmd(dup.date))} (${money(dup.a)}). Si es el mismo, toca Cancelar.</div>`;
   h += `<div class="seg">${[['exp', 'Gasto'], ['ing', 'Ingreso']].map(([v, n]) => `<button class="${d.type === v ? 'on' : ''}" data-a="f" data-f="type" data-v="${v}">${n}</button>`).join('')}</div>`;
-  h += `<div class="amt"><span>$</span><input id="fa" inputmode="decimal" placeholder="0" value="${groupDigits(d.a)}" autocomplete="off" enterkeyhint="done"></div>`;
+  const usd = d.cur === 'USD';
+  h += `<div class="amt"><span>${usd ? 'US$' : '$'}</span><input id="fa" inputmode="decimal" placeholder="0" value="${usd ? (d.usd ? String(d.usd).replace('.', ',') : '') : groupDigits(d.a)}" autocomplete="off" enterkeyhint="done"></div>`;
+  if (d.type !== 'ing') h += `<div class="curbar"><div class="seg sm">${[['COP', 'Pesos'], ['USD', 'Dólares']].map(([v, n]) => `<button class="${d.cur === v ? 'on' : ''}" data-a="f" data-f="cur" data-v="${v}">${n}</button>`).join('')}</div><span id="usdConv">${usd ? usdLine() : ''}</span></div>`;
   if (d.type !== 'ing') h += `<div class="group plain glass" style="margin-top:4px"><div class="field"><label style="width:auto;flex:1">Es un favor <small style="color:var(--mute);font-size:13px">(me lo devuelven)</small></label><button class="switch ${d.fav ? 'on' : ''}" data-a="f" data-f="fav" data-v="${d.fav ? '' : '1'}" aria-label="Es un favor"><i></i></button></div>${d.fav ? `<div class="field"><label>¿Quién paga?</label><input id="fwho" value="${esc(d.who)}" placeholder="Papás" autocomplete="off"></div>` : ''}</div>`;
   if (d.type !== 'ing') {
     if (!d.fav) h += `<div class="lbl2">Categoría</div><div class="chips">${cats.map(c => `<button class="${d.c === c.id ? 'on' : ''}" data-a="f" data-f="c" data-v="${c.id}">${esc(c.e)} ${esc(c.n)}</button>`).join('')}</div>`;
@@ -485,7 +524,7 @@ function txSheet() {
     h += `<div class="lbl2">Medio de pago</div><div class="seg">${Object.keys(METHODS).map(m => `<button class="${d.m === m ? 'on' : ''}" data-a="f" data-f="m" data-v="${m}">${METHODS_SHORT[m]}</button>`).join('')}</div>`;
     if (d.m === 'tarjeta') {
       if (cards.length > 1) h += `<div class="chips">${cards.map(c => `<button class="${d.k === c.id ? 'on' : ''}" data-a="f" data-f="k" data-v="${c.id}">${esc(c.n)}${c.last4 ? ' ··' + esc(c.last4) : ''}</button>`).join('')}</div>`;
-      h += `<div class="group plain glass" style="margin-top:8px"><div class="field"><label>Cuotas</label><span style="flex:1"></span><div class="step"><button data-a="q" data-n="-1" aria-label="Menos cuotas">−</button><b>${d.q}</b><button data-a="q" data-n="1" aria-label="Más cuotas">+</button></div></div></div>`;
+      h += `<div class="group plain glass" style="margin-top:8px"><div class="field"><label>Cuotas</label><span style="flex:1"></span><div class="step"><button data-a="q" data-n="-1" aria-label="Menos cuotas">−</button><b>${d.q}</b><button data-a="q" data-n="1" aria-label="Más cuotas">+</button></div></div>${+d.q > 1 ? `<div class="field"><label style="width:auto;flex:1">Sin intereses</label><button class="switch ${d.si ? 'on' : ''}" data-a="f" data-f="si" data-v="${d.si ? '' : '1'}" aria-label="Sin intereses"><i></i></button></div>` : ''}</div>`;
     }
   }
   h += `<div id="txHint">${txHint()}</div>`;
@@ -499,7 +538,7 @@ function refreshTxSheet() { const st = $('#sheetBody').scrollTop; $('#sheetBody'
 async function saveTx() {
   const d = draft; if (!d || !(d.a > 0)) return;
   const prev = d.id && S.tx.find(t => t.id === d.id);
-  const t = Object.assign({}, prev || {}, {id: d.id || uid(), type: d.type, a: Math.round(d.a * 100) / 100, c: d.type === 'ing' ? 'ing' : d.c, m: d.type === 'ing' ? 'transferencia' : d.m, k: d.type !== 'ing' && d.m === 'tarjeta' ? d.k : '', q: d.type !== 'ing' && d.m === 'tarjeta' ? Math.max(1, +d.q || 1) : 1, date: d.date || ymd(today()), d: (d.d || '').trim(), src: prev ? prev.src : d.src, raw: prev ? prev.raw : d.raw, fav: d.type !== 'ing' && !!d.fav, who: d.fav ? ((d.who || '').trim() || 'Papás') : ''});
+  const t = Object.assign({}, prev || {}, {id: d.id || uid(), type: d.type, a: Math.round(d.a * 100) / 100, c: d.type === 'ing' ? 'ing' : d.c, m: d.type === 'ing' ? 'transferencia' : d.m, k: d.type !== 'ing' && d.m === 'tarjeta' ? d.k : '', q: d.type !== 'ing' && d.m === 'tarjeta' ? Math.max(1, +d.q || 1) : 1, date: d.date || ymd(today()), d: (d.d || '').trim(), src: prev ? prev.src : d.src, raw: prev ? prev.raw : d.raw, usd: d.cur === 'USD' ? d.usd : 0, trm: d.cur === 'USD' ? Math.round(trmEff()) : 0, si: !!d.si, fav: d.type !== 'ing' && !!d.fav, who: d.fav ? ((d.who || '').trim() || 'Papás') : ''});
   if (!t.fav) t.cobrado = false;
   if (t.fav && t.who) await setMeta('settings', Object.assign({}, settings(), {favWho: t.who}));
   if (!prev) { t.createdAt = Date.now(); t.aside = false; }
@@ -513,12 +552,28 @@ async function saveTx() {
 }
 
 /* ---------- hoja de tarjeta ---------- */
+function cuotaRow(c = {}) {
+  return `<div class="cuorow"><input class="cq-d" value="${esc(c.d || '')}" placeholder="Qué compraste"><input class="cq-a num" inputmode="numeric" value="${groupDigits(c.cuota)}" placeholder="Cuota/mes"><input class="cq-n num" inputmode="numeric" value="${esc(c.n || '')}" placeholder="Faltan"><button class="link" data-a="cuo-del" aria-label="Quitar" style="color:var(--bad)">✕</button></div>`;
+}
 function cardSheet(cd) {
-  const n = !cd; cd = cd || {id: uid(), n: 'Tarjeta ' + (live('cards').length + 1), corte: 15, pago: 5, last4: ''};
+  const n = !cd; cd = cd || {id: uid(), n: 'Tarjeta ' + (live('cards').length + 1), corte: 15, pago: 5, last4: '', tasa: ''};
+  const init = live('tx').filter(t => t.k === cd.id && t.src === 'inicial'), deuda = init.find(t => t.kind === 'deuda'), cuos = init.filter(t => t.kind === 'cuotas');
   return `<div class="sh-head"><button class="l" data-a="sheet-close">Cancelar</button><b>${n ? 'Nueva tarjeta' : 'Editar tarjeta'}</b><button class="r" data-a="card-save" data-id="${cd.id}">Listo</button></div>
-  <div class="group plain glass" style="margin-top:8px"><div class="field"><label>Nombre</label><input id="cn" value="${esc(cd.n)}" placeholder="Visa Bancolombia"></div><div class="field"><label>Últimos 4</label><input id="cl" inputmode="numeric" maxlength="4" value="${esc(cd.last4 || '')}" placeholder="1234"></div><div class="field"><label>Día de corte</label><input id="cc" inputmode="numeric" value="${esc(cd.corte)}"></div><div class="field"><label>Día de pago</label><input id="cp" inputmode="numeric" value="${esc(cd.pago)}"></div></div>
-  <p class="foot">Los últimos 4 dígitos sirven para reconocer la tarjeta en los mensajes del banco. El corte y el pago salen en tu extracto.</p>
+  <div class="group plain glass" style="margin-top:8px"><div class="field"><label>Nombre</label><input id="cn" value="${esc(cd.n)}" placeholder="Visa Bancolombia"></div><div class="field"><label>Últimos 4</label><input id="cl" inputmode="numeric" maxlength="4" value="${esc(cd.last4 || '')}" placeholder="1234"></div><div class="field"><label>Día de corte</label><input id="cc" inputmode="numeric" value="${esc(cd.corte)}"></div><div class="field"><label>Día de pago</label><input id="cp" inputmode="numeric" value="${esc(cd.pago)}"></div><div class="field"><label>Tasa % mes</label><input id="ct" inputmode="decimal" value="${esc(String(cd.tasa || '').replace('.', ','))}" placeholder="Ej. 2,1"></div></div>
+  <p class="foot">Los últimos 4 dígitos reconocen la tarjeta en los SMS. Corte, pago y tasa de interés mensual (M.V.) salen en tu extracto.</p>
+  <div class="lbl2">Lo que ya debes</div>
+  <div class="group plain glass"><div class="field"><label>Deuda actual</label><input id="cdeuda" inputmode="numeric" value="${groupDigits(deuda && deuda.a)}" placeholder="0"></div></div>
+  <p class="foot">Lo que debes hoy en esta tarjeta sin contar las compras a cuotas de abajo.</p>
+  <div class="lbl2">Compras a cuotas que ya tienes</div>
+  <div id="cuoList">${cuos.map(t => cuotaRow({d: t.d, cuota: t.cuota || Math.round(t.a / (t.q || 1)), n: t.q})).join('')}</div>
+  <button class="btn full" data-a="cuo-add" style="margin-top:8px">Añadir compra a cuotas</button>
+  <p class="foot">Cuota/mes: lo que te cobran cada mes (con intereses). Faltan: cuántas cuotas te quedan, contando la de este mes. Esto no cuenta en el presupuesto ni en "Aparta hoy".</p>
   ${n ? '' : `<div style="margin-top:18px"><button class="btn full danger" data-a="card-del" data-id="${cd.id}">Borrar tarjeta</button></div>`}`;
+}
+/* fecha para la deuda que ya existe: si estás entre el corte y el pago, va al extracto ya cerrado; si no, al ciclo actual */
+function openDebtDate(cd) {
+  const t = today(), c = stmtOf(cd, t), prev = corteOn(cd, c.getFullYear(), c.getMonth() - 1);
+  return prev < t && t <= payOf(cd, prev) ? ymd(prev) : ymd(t);
 }
 
 /* ---------- hoja de categorías ---------- */
@@ -560,7 +615,7 @@ function pasteSheet(msg) {
 function openSmsConfirm(text) {
   const p = parseSMS(text);
   if (!p.ok) { openSheet(pasteSheet('No encontré un valor en ese texto. Revisa que sea el mensaje del banco completo.')); const i = $('#smsIn'); if (i) i.value = text; return; }
-  openTx({type: p.type, a: p.a, c: p.c, m: p.m, k: p.k || (live('cards')[0] || {}).id || '', date: p.date, d: p.merchant, src: 'sms', raw: p.raw});
+  openTx({type: p.type, a: p.a, cur: p.cur || 'COP', usd: p.usd || 0, c: p.c, m: p.m, k: p.k || (live('cards')[0] || {}).id || '', date: p.date, d: p.merchant, src: 'sms', raw: p.raw});
 }
 
 /* ---------- respaldo / importación ---------- */
@@ -627,17 +682,30 @@ document.addEventListener('click', async e => {
     case 'new-fav': openTx({fav: true}); break;
     case 'fav-paid': { const t = S.tx.find(x => x.id === id); if (t) { t.cobrado = true; t.cobradoAt = ymd(today()); await put('tx', t); render(); toast(`Cobrado ${money(t.a)}`, async () => { t.cobrado = false; await put('tx', t); render(); }); } break; }
     case 'mo': month = new Date(month.getFullYear(), month.getMonth() + (+b.dataset.n), 1); render(); break;
-    case 'tx-edit': { const t = S.tx.find(x => x.id === id); if (t) openTx({id: t.id, type: t.type || 'exp', a: t.a, c: t.c, m: t.m || 'efectivo', k: t.k || '', q: t.q || 1, date: t.date, d: t.d || '', src: t.src || 'manual', raw: t.raw || '', fav: !!t.fav, who: t.who || 'Papás'}); break; }
+    case 'tx-edit': { const t = S.tx.find(x => x.id === id); if (t) openTx({id: t.id, type: t.type || 'exp', a: t.a, c: t.c, m: t.m || 'efectivo', k: t.k || '', q: t.q || 1, date: t.date, d: t.d || '', src: t.src || 'manual', raw: t.raw || '', cur: t.usd ? 'USD' : 'COP', usd: t.usd || 0, si: !!t.si, fav: !!t.fav, who: t.who || 'Papás'}); break; }
     case 'tx-del': { const t = S.tx.find(x => x.id === id); if (!t) break; await remove('tx', id); if (draft) closeSheet(); render(); toast('Movimiento borrado', async () => { t.deleted = false; await put('tx', t); render(); }); break; }
     case 'tx-save': await saveTx(); break;
-    case 'f': { const f = b.dataset.f, v = f === 'fav' ? !!b.dataset.v : b.dataset.v; draft[f] = v; if (f === 'c') draft.catTouched = true; if (f === 'type' && v === 'exp' && draft.c === 'ing') draft.c = guessCat(draft.d); if (f === 'm' && v === 'tarjeta' && !draft.k) draft.k = (live('cards')[0] || {}).id || ''; refreshTxSheet(); break; }
+    case 'f': { const f = b.dataset.f, v = (f === 'fav' || f === 'si') ? !!b.dataset.v : b.dataset.v; draft[f] = v; if (f === 'cur') { if (v === 'USD') { draft.usd = 0; draft.a = 0; draft.q = 1; } else { draft.usd = 0; } } if (f === 'c') draft.catTouched = true; if (f === 'type' && v === 'exp' && draft.c === 'ing') draft.c = guessCat(draft.d); if (f === 'm' && v === 'tarjeta' && !draft.k) draft.k = (live('cards')[0] || {}).id || ''; refreshTxSheet(); break; }
     case 'q': draft.q = Math.max(1, Math.min(48, (+draft.q || 1) + (+b.dataset.n))); refreshTxSheet(); break;
     case 'aside': { const t = S.tx.find(x => x.id === id); if (t) { t.aside = true; await put('tx', t); render(); toast('Listo, ' + money(t.a) + ' apartado', async () => { t.aside = false; await put('tx', t); render(); }); } break; }
     case 'aside-all': { const p = toSetAside(); p.forEach(t => t.aside = true); await putMany('tx', p); render(); toast('Todo apartado', async () => { p.forEach(t => t.aside = false); await putMany('tx', p); render(); }); break; }
     case 'stmt-paid': case 'stmt-undo': { const map = Object.assign({}, paidMap()), key = id + '|' + b.dataset.s; if (a === 'stmt-paid') map[key] = true; else delete map[key]; await setMeta('paid', {map}); render(); if (a === 'stmt-paid') toast('Extracto marcado como pagado'); break; }
     case 'card-new': openSheet(cardSheet(null)); break;
     case 'card-edit': openSheet(cardSheet(cardOf(id))); break;
-    case 'card-save': { const ex = cardOf(id) || {id}, day = v => Math.max(1, Math.min(31, Math.round(+v) || 1)); await put('cards', Object.assign({}, ex, {n: $('#cn').value.trim() || 'Tarjeta', last4: $('#cl').value.replace(/\D/g, '').slice(0, 4), corte: day($('#cc').value), pago: day($('#cp').value), deleted: false})); closeSheet(); render(); break; }
+    case 'card-save': {
+      const ex = cardOf(id) || {id}, day = v => Math.max(1, Math.min(31, Math.round(+v) || 1)), num = v => parseAmount(String(v || '').replace(/\./g, ''));
+      const cd = Object.assign({}, ex, {n: $('#cn').value.trim() || 'Tarjeta', last4: $('#cl').value.replace(/\D/g, '').slice(0, 4), corte: day($('#cc').value), pago: day($('#cp').value), tasa: parseFloat($('#ct').value.replace(',', '.')) || 0, deleted: false});
+      await put('cards', cd);
+      // saldos iniciales: se reemplazan por lo que quedó en la hoja
+      const old = S.tx.filter(t => t.k === cd.id && t.src === 'inicial' && !t.deleted); old.forEach(t => t.deleted = true); if (old.length) await putMany('tx', old);
+      const now = Date.now(), news = [], deuda = num($('#cdeuda').value);
+      if (deuda > 0) news.push({id: uid(), type: 'exp', kind: 'deuda', a: deuda, c: 'c7', m: 'tarjeta', k: cd.id, q: 1, date: openDebtDate(cd), d: 'Deuda anterior', src: 'inicial', aside: true, si: true, createdAt: now});
+      document.querySelectorAll('#cuoList .cuorow').forEach(r => { const cuota = num(r.querySelector('.cq-a').value), q = Math.max(1, Math.round(num(r.querySelector('.cq-n').value))); if (cuota > 0) news.push({id: uid(), type: 'exp', kind: 'cuotas', a: cuota * q, cuota, c: 'c7', m: 'tarjeta', k: cd.id, q, date: ymd(today()), d: r.querySelector('.cq-d').value.trim() || 'Compra a cuotas', src: 'inicial', aside: true, si: true, createdAt: now}); });
+      if (news.length) await putMany('tx', news);
+      closeSheet(); render(); break;
+    }
+    case 'cuo-add': $('#cuoList').insertAdjacentHTML('beforeend', cuotaRow()); $('#cuoList').lastElementChild.querySelector('input').focus(); break;
+    case 'cuo-del': b.closest('.cuorow').remove(); break;
     case 'card-del': { const cd = cardOf(id); await remove('cards', id); closeSheet(); render(); toast('Tarjeta borrada', async () => { cd.deleted = false; await put('cards', cd); render(); }); break; }
     case 'palette': await setMeta('settings', Object.assign({}, settings(), {palette: b.dataset.v})); applyTheme(); render(); break;
     case 'theme': await setMeta('settings', Object.assign({}, settings(), {theme: b.dataset.v})); applyTheme(); render(); break;
@@ -677,7 +745,7 @@ document.addEventListener('input', e => {
     const raw = el.value, hasDec = /,\d{0,2}$/.test(raw.replace(/\./g, ''));
     const digits = raw.replace(/[^\d,]/g, ''), [i, f] = digits.split(',');
     const n = parseFloat((i || '0') + (f ? '.' + f.slice(0, 2) : '')) || 0;
-    draft.a = n;
+    if (draft.cur === 'USD') { draft.usd = n; draft.a = usdToCop(n); const u = $('#usdConv'); if (u) u.innerHTML = usdLine(); } else draft.a = n;
     el.value = (i ? (+i).toLocaleString('es-CO') : '') + (hasDec ? ',' + (f || '').slice(0, 2) : '');
     fitAmt(el); $('#txSave').disabled = !(n > 0); $('#txHint').innerHTML = txHint();
   } else if (el.id === 'fwho' && draft) { draft.who = el.value; $('#txHint').innerHTML = txHint(); }
@@ -700,6 +768,13 @@ document.addEventListener('focusout', async e => {
   const el = e.target;
   if (el.dataset.set === 'income') { const n = parseAmount(el.value.replace(/\./g, '')); if (n !== (+settings().income || 0)) { await setMeta('settings', Object.assign({}, settings(), {income: n})); render(); } }
   else if (el.dataset.bud) { const c = S.cats.find(x => x.id === el.dataset.bud), n = parseAmount(el.value.replace(/\./g, '')); if (c && n !== (+c.b || 0)) { c.b = n; await put('cats', c); render(); } }
+});
+document.addEventListener('change', async e => {
+  const el = e.target; if (!el.dataset.trm) return;
+  const v = parseFloat(el.value.replace(/\./g, '').replace(',', '.'));
+  if (el.dataset.trm === 'v') { if (v > 1000) { await setMeta('trm', {v, date: ymd(today()), auto: false}); await setMeta('settings', Object.assign({}, settings(), {trmManual: true})); } else { await setMeta('settings', Object.assign({}, settings(), {trmManual: false})); await setMeta('trm', {v: TRM_DEFAULT, date: '', auto: false}); refreshTRM(); } }
+  else await setMeta('settings', Object.assign({}, settings(), {usdMargin: isNaN(v) ? 4 : Math.max(0, Math.min(20, v))}));
+  render();
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target.dataset.set === 'income' || e.target.dataset.bud)) e.target.blur(); if (e.key === 'Enter' && e.target.id === 'fa') e.target.blur(); if (e.key === 'Escape' && $('#sheetWrap').classList.contains('on')) closeSheet(); });
 
@@ -734,6 +809,7 @@ async function handleIncoming() {
   applyTheme();
   route();
   await handleIncoming();
+  refreshTRM();
   if ('serviceWorker' in navigator && window.isSecureContext) {
     const had = !!navigator.serviceWorker.controller;
     let reloaded = false;
