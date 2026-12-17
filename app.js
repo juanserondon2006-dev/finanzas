@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -295,7 +295,8 @@ function parseSMS(raw) {
   // comercio
   const after = am ? text.slice(text.indexOf(am[0]) + am[0].length) : text;
   const stop = '(?=\\s+(?:con|el|en tu|en su|a las|desde|por|hora|fecha|via|vía|t\\.?\\s?cred|t\\.?\\s?deb|tarjeta|cuenta|ref)\\b|[.;]\\s|,|\\s\\d{1,2}[:/]|\\s*$)';
-  let mm = r.type === 'ing' ? after.match(new RegExp('\\bde\\s+(.{2,40}?)' + stop, 'i')) : null;
+  let mm = r.raw.match(/transferencia\s+de\s+(.{2,50}?)\s+por\s/i);
+  if (!mm) mm = r.type === 'ing' ? after.match(new RegExp('\\bde\\s+(.{2,40}?)' + stop, 'i')) : null;
   if (!mm) mm = after.match(new RegExp('\\ben\\s+(.{2,40}?)' + stop, 'i'));
   if (!mm && r.m === 'transferencia') mm = after.match(new RegExp('\\ba\\s+(?:la\\s+)?(?:cuenta|llave)?\\s*(.{2,40}?)' + stop, 'i'));
   if (mm) r.merchant = mm[1].replace(/\s+/g, ' ').trim();
