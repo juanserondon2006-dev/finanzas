@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.4.1';
+const VERSION = '1.5.0';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -98,6 +98,7 @@ const SB_URL = 'https://ukqlueshtxthwptnuwqa.supabase.co';
 const SB_KEY = 'sb_publishable_D0WHtT5boLV7mrk2l9vjIw_MIxUwatw';
 const AUTH_K = 'finanzas:auth', PULL_K = 'finanzas:lastPull';
 S.inbox = [];
+try { S.brief = JSON.parse(localStorage.getItem('finanzas:brief') || 'null'); } catch (e) { S.brief = null; }
 const Sync = {
   get session() { try { return JSON.parse(localStorage.getItem(AUTH_K) || 'null'); } catch (e) { return null; } },
   set session(v) { if (v) localStorage.setItem(AUTH_K, JSON.stringify(v)); else localStorage.removeItem(AUTH_K); },
@@ -167,6 +168,8 @@ const Sync = {
       // alertas por confirmar
       const inb = await this.rest('inbox?select=id,raw,received_at&done=eq.false&order=received_at.asc.nullslast&limit=50') || [];
       if (JSON.stringify(inb) !== JSON.stringify(S.inbox)) { S.inbox = inb; changed = true; }
+      const brs = await this.rest('briefs?select=day,body&order=day.desc&limit=1') || [];
+      if (brs[0] && JSON.stringify(brs[0]) !== JSON.stringify(S.brief)) { S.brief = brs[0]; localStorage.setItem('finanzas:brief', JSON.stringify(brs[0])); changed = true; }
       this.status = ''; this.lastOk = Date.now(); localStorage.setItem('finanzas:lastOk', this.lastOk);
       if (changed && !$('#sheetWrap').classList.contains('on')) { applyTheme(); render(); }
       else if (view === 'ajustes' && !$('#sheetWrap').classList.contains('on')) render();
@@ -437,6 +440,9 @@ function pie(parts, label) {
 const mbar = () => `<div class="mbar"><button data-a="mo" data-n="-1" aria-label="Mes anterior">${ICON.left}</button><b>${MESES[month.getMonth()]} ${month.getFullYear()}</b><button data-a="mo" data-n="1" aria-label="Mes siguiente">${ICON.right}</button></div>`;
 
 /* ---------- vista: Inicio ---------- */
+function briefHtml(t) {
+  return esc(t).split(/\n+/).filter(l => l.trim()).map(l => { l = l.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>'); return /^\s*[-•]\s+/.test(l) ? `<p class="bl">${l.replace(/^\s*[-•]\s+/, '')}</p>` : `<p>${l}</p>`; }).join('');
+}
 function inboxSection() {
   if (!S.inbox.length) return '';
   return `<div class="sec">Por confirmar<b>${S.inbox.length} del banco</b></div><div class="group">${S.inbox.map(x => { const p = parseSMS(x.raw); return `<div class="row"><span class="ico" style="background:var(--c3)">${ICON.check}</span><span class="t"><b>${esc(p.ok ? (p.merchant || (p.type === 'ing' ? 'Ingreso' : 'Gasto')) : 'Alerta del banco')}</b><small>${p.ok && p.date ? fShort(parseYmd(p.date)) + ' · ' : ''}${p.ok ? (p.type === 'ing' ? 'Ingreso' : p.m === 'tarjeta' ? 'Tarjeta' : 'Débito') : esc(x.raw.slice(0, 50))}</small></span><span class="v">${p.ok ? money(p.a) : ''}</span><button class="btn sm" data-a="inbox-ok" data-id="${x.id}">Revisar</button><button class="chk" data-a="inbox-skip" data-id="${x.id}" aria-label="Descartar" style="margin-left:4px">✕</button></div>`; }).join('')}</div><p class="foot">Las trae el resumen de la mañana desde tu correo. Revisa la categoría y guárdala, o descártala si ya la registraste.</p>`;
@@ -471,7 +477,9 @@ function vInicio() {
     ? `<small>Disponible</small><b class="num ${disp < 0 ? 'neg' : ''}" style="font-size:26px;font-weight:700">${money(disp)}</b><small>Ingreso ${money(inc0)} · gastado ${money(ms.spent)}</small>`
     : `<small>Gastado</small><b class="num" style="font-size:26px;font-weight:700">${money(ms.spent)}</b><small>Escribe tu ingreso en Presupuesto para ver lo disponible</small>`}</span></div>${ms.bud ? `<div class="row"><span class="t"><b>Presupuesto</b><small>${ms.bud - ms.spent >= 0 ? 'Quedan ' + money(ms.bud - ms.spent) + ' de ' + money(ms.bud) : 'Te pasaste ' + money(ms.spent - ms.bud)}</small></span></div>` : ''}</div>`;
   const rec = live('tx').sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 5);
-  h += `<div class="sec">Recientes <a class="link" href="#movimientos">Ver todo</a></div><div class="group">${rec.length ? rec.map(t => txRow(t, {date: true})).join('') : '<div class="empty">Aún no hay movimientos. Toca + arriba para registrar el primero.</div>'}</div>`;
+  const br = S.brief;
+  if (br && br.body) h += `<div class="sec">Resumen ${br.day === ymd(today()) ? 'de hoy' : 'del ' + fShort(parseYmd(br.day))}<a class="link" href="#movimientos">Movimientos</a></div><div class="group plain brief">${briefHtml(br.body)}</div>`;
+  else h += `<div class="sec">Recientes <a class="link" href="#movimientos">Ver todo</a></div><div class="group">${rec.length ? rec.map(t => txRow(t, {date: true})).join('') : '<div class="empty">Aún no hay movimientos. Toca + arriba para registrar el primero.</div>'}</div>`;
   return h;
 }
 

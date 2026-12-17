@@ -266,3 +266,5 @@ html.shell #nav,html.shell #tabs,html.shell #sheetWrap,html.shell #toast{positio
 .seg.sm button{height:28px;font-size:13px}
 .cuorow{display:grid;grid-template-columns:minmax(0,1fr) 6.6em 4.2em 28px;gap:6px;align-items:center;margin-top:8px}
 .cuorow input{background:var(--field);border:.5px solid var(--line);border-radius:10px;height:42px;padding:0 10px;font-size:16px;outline:0;width:100%}
+
+.brief{padding:14px 18px}.brief p{margin:0 0 8px;line-height:1.4}.brief p:last-child{margin-bottom:0}.brief p.bl{padding-left:16px;position:relative}.brief p.bl:before{content:'';position:absolute;left:2px;top:.6em;width:6px;height:6px;border-radius:50%;background:var(--c3)}
