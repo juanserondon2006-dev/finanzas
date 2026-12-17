@@ -1,0 +1,20 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Finanzas//Favores//ES
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+UID:finanzas-favores-dia-16@finanzas
+DTSTAMP:20261217T000000Z
+DTSTART;VALUE=DATE:20270116
+DTEND;VALUE=DATE:20270117
+RRULE:FREQ=MONTHLY;BYMONTHDAY=16
+SUMMARY:Cobrar favores (pago de la tarjeta)
+DESCRIPTION:Hoy se paga la tarjeta: cóbrales a tus papás los favores y márcalos en Finanzas.
+URL:https://juanserondon2006-dev.github.io/finanzas/
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Cobrar favores
+TRIGGER:PT8H
+END:VALARM
+END:VEVENT
+END:VCALENDAR

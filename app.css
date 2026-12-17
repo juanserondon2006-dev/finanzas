@@ -224,7 +224,7 @@ code{font:13px ui-monospace,"SF Mono",monospace;background:var(--field);padding:
 .hero .btn{white-space:nowrap}
 
 /* isla "Nuevo gasto" */
-.newbox{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.newbox{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
 .newbox button{border-radius:20px;min-height:84px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-weight:600;font-size:16px;color:var(--ink);transition:transform .15s}
 .newbox button:active{transform:scale(.96)}
 .newbox button svg{width:28px;height:28px;color:var(--acc)}
@@ -254,3 +254,9 @@ html.shell #nav,html.shell #tabs,html.shell #sheetWrap,html.shell #toast{positio
 .pals button.on svg{opacity:1}
 .pal-name{font-size:13px;color:var(--mute);text-align:center;padding:0 16px 12px;margin-top:-4px}
 #navR{display:none}
+
+/* interruptor estilo iOS */
+.switch{width:51px;height:31px;border-radius:99px;background:var(--glass2);position:relative;flex:none;transition:background .25s}
+.switch i{position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.25);transition:transform .3s var(--ease)}
+.switch.on{background:var(--acc)}
+.switch.on i{transform:translateX(20px)}

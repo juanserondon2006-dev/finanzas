@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.0.8';
+const VERSION = '1.1.0';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -27,7 +27,8 @@ const ICON = {
   clip: '<svg viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg>',
   card: '<svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19"/></svg>',
-  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>'
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  fav: '<svg viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg>'
 };
 
 /* ---------- datos por defecto (mismos ids de categoría que la agenda) ---------- */
@@ -150,7 +151,7 @@ function cardSummary() {
 }
 function toSetAside() {
   const sts = statements();
-  return live('tx').filter(t => isCardExp(t) && !t.aside && !txFullyPaid(t, sts)).sort((a, b) => b.date.localeCompare(a.date));
+  return live('tx').filter(t => isCardExp(t) && !t.fav && !t.aside && !txFullyPaid(t, sts)).sort((a, b) => b.date.localeCompare(a.date));
 }
 
 /* ---------- lectura de mensajes del banco ---------- */
@@ -273,8 +274,8 @@ const catColor = id => { const i = S.cats.findIndex(c => c.id === id); return id
 const cardOf = id => S.cards.find(c => c.id === id);
 function txRow(t, opts = {}) {
   const ct = catOf(t.c), cd = t.k && cardOf(t.k), ing = t.type === 'ing';
-  const sub = [opts.date ? fShort(parseYmd(t.date)) : '', t.m === 'tarjeta' ? (cd ? cd.n : 'Tarjeta') + (+t.q > 1 ? ' · ' + t.q + ' cuotas' : '') : METHODS_SHORT[t.m] || '', t.d && t.d !== ct.n ? ct.n : ''].filter(Boolean).join(' · ');
-  const row = `<button class="row tap" data-a="tx-edit" data-id="${t.id}"><span class="ico" style="background:${catColor(t.c)}">${esc(ct.e || ct.n[0])}</span><span class="t"><b>${esc(t.d || ct.n)}</b><small>${esc(sub)}</small></span><span class="v num ${ing ? 'inc' : ''}">${ing ? '+' : ''}${money(t.a)}${t.m === 'tarjeta' && !ing && !t.aside ? '<small style="color:var(--warn)">por apartar</small>' : ''}</span></button>`;
+  const sub = [opts.date ? fShort(parseYmd(t.date)) : '', t.fav ? 'Favor ' + (t.who || 'Papás') : '', t.m === 'tarjeta' ? (cd ? cd.n : 'Tarjeta') + (+t.q > 1 ? ' · ' + t.q + ' cuotas' : '') : METHODS_SHORT[t.m] || '', !t.fav && t.d && t.d !== ct.n ? ct.n : ''].filter(Boolean).join(' · ');
+  const row = `<button class="row tap" data-a="tx-edit" data-id="${t.id}">${t.fav ? `<span class="ico" style="background:var(--c1)">${ICON.fav}</span>` : `<span class="ico" style="background:${catColor(t.c)}">${esc(ct.e || ct.n[0])}</span>`}<span class="t"><b>${esc(t.d || (t.fav ? 'Favor' : ct.n))}</b><small>${esc(sub)}</small></span><span class="v num ${ing ? 'inc' : ''}">${ing ? '+' : ''}${money(t.a)}${t.fav ? `<small style="color:${t.cobrado ? 'var(--good)' : 'var(--warn)'}">favor · ${t.cobrado ? 'cobrado' : 'por cobrar'}</small>` : t.m === 'tarjeta' && !ing && !t.aside ? '<small style="color:var(--warn)">por apartar</small>' : ''}</span></button>`;
   return opts.swipe ? `<div class="swipe" data-id="${t.id}"><button class="del" data-a="tx-del" data-id="${t.id}">Borrar</button>${row}</div>` : row;
 }
 function ring(p, over) {
@@ -283,13 +284,31 @@ function ring(p, over) {
 }
 function monthTx(d) { const k = d.getFullYear() + '-' + pad(d.getMonth() + 1); return live('tx').filter(t => t.date.startsWith(k)); }
 function monthStats(d) {
-  const txs = monthTx(d), exp = txs.filter(t => t.type !== 'ing'), inc = txs.filter(t => t.type === 'ing');
+  const txs = monthTx(d), exp = txs.filter(t => t.type !== 'ing' && !t.fav), inc = txs.filter(t => t.type === 'ing');
   const spent = exp.reduce((a, t) => a + (+t.a || 0), 0), income = inc.reduce((a, t) => a + (+t.a || 0), 0);
   const byCat = {}; exp.forEach(t => byCat[t.c] = (byCat[t.c] || 0) + (+t.a || 0));
   const bud = live('cats').reduce((a, c) => a + (+c.b || 0), 0);
   return {txs, exp, spent, income, byCat, bud};
 }
-const newBox = () => `<div class="sec">Nuevo gasto</div><div class="newbox"><button class="pri" data-a="new">${ICON.plus}Manual</button><button class="glass" data-a="paste">${ICON.clip}Pegar SMS</button></div>`;
+/* favores: gastos que alguien te devuelve (no cuentan en el presupuesto ni en "Aparta hoy") */
+function favSection() {
+  const fs = pendingFavs(); if (!fs.length) return '';
+  const t0 = today(), tot = fs.reduce((a, t) => a + (+t.a || 0), 0), due = fs.filter(t => favDue(t) <= t0), dueTot = due.reduce((a, t) => a + (+t.a || 0), 0);
+  const whos = [...new Set(fs.map(t => t.who || 'Papás'))].join(', ');
+  let h = `<div class="sec">Favores por cobrar<b class="num">${money(tot)}</b></div>`;
+  if (due.length) h += `<div class="hint warn" style="margin-top:0"><b>Hoy toca cobrar ${money(dueTot)}</b> a ${esc([...new Set(due.map(t => t.who || 'Papás'))].join(', '))}. Toca ✓ cuando te paguen.</div>`;
+  h += `<div class="group">${fs.map(t => { const dd = favDue(t), late = dd < t0, cd = t.m === 'tarjeta' && cardOf(t.k); return `<div class="row"><span class="ico" style="background:var(--c1)">${ICON.fav}</span><span class="t"><b>${esc(t.d || 'Favor')} · ${esc(t.who || 'Papás')}</b><small>${fShort(parseYmd(t.date))} · cobrar el ${fShort(dd)}${late ? ' · <span class="tag b">atrasado</span>' : ymd(dd) === ymd(t0) ? ' · <span class="tag w">hoy</span>' : ''}${late && cd ? ' · el pago de la tarjeta ya salió de tu plata' : ''}</small></span><span class="v num">${money(t.a)}</span><button class="okbtn" data-a="fav-paid" data-id="${t.id}" aria-label="Me pagaron">${ICON.check}</button></div>`; }).join('')}</div>`;
+  h += `<p class="foot">No cuentan en tu presupuesto ni en "Aparta hoy". ${live('cards').length ? 'Recordatorio en tu calendario el día de pago: ' + [...new Set(live('cards').map(c => +c.pago))].map(p => `<a class="link" href="ics/dia-${p}.ics">día ${p}</a>`).join(' · ') : ''}</p>`;
+  return h;
+}
+function favDue(t) {
+  const d = parseYmd(t.date), cd = t.m === 'tarjeta' && cardOf(t.k);
+  if (cd) return payOf(cd, stmtOf(cd, d)); // se cobra el mismo día del pago de la tarjeta
+  const y = d.getFullYear(), m = d.getMonth(), last = dim(y, m);
+  return d.getDate() <= 15 ? new Date(y, m, 15) : new Date(y, m, Math.min(30, last)) >= d ? new Date(y, m, Math.min(30, last)) : new Date(y, m + 1, 15);
+}
+const pendingFavs = () => live('tx').filter(t => t.fav && !t.cobrado).sort((a, b) => favDue(a) - favDue(b) || a.date.localeCompare(b.date));
+const newBox = () => `<div class="sec">Nuevo gasto</div><div class="newbox"><button class="pri" data-a="new">${ICON.plus}Manual</button><button class="glass" data-a="new-fav">${ICON.fav}Favor</button><button class="glass" data-a="paste">${ICON.clip}Pegar SMS</button></div>`;
 const monthIncome = ms => (+settings().income || 0) || ms.income;
 function pie(parts, label) {
   const tot = parts.reduce((a, p) => a + p.v, 0), r = 15.915; let acc = 0;
@@ -307,6 +326,7 @@ function vInicio() {
   <p>${tot ? `${pend.length} compra${pend.length > 1 ? 's' : ''} con tarjeta sin separar. Pásala${pend.length > 1 ? 's' : ''} hoy a tu bolsillo de ahorro, como si fuera débito.` : live('cards').length ? 'Cada compra con tarjeta ya tiene su plata separada.' : 'Agrega tu tarjeta de crédito en Tarjetas para empezar.'}</p>
   ${tot ? `<div class="acts"><button class="btn pri sm" data-a="aside-all">${ICON.check} Ya aparté todo</button></div>` : ''}</div>`;
   h += newBox();
+  h += favSection();
   if (pend.length) h += `<div class="sec">Por apartar<b>toca ✓ al separarla</b></div><div class="group">${pend.slice(0, 6).map(t => { const ct = catOf(t.c), cd = cardOf(t.k); return `<div class="row"><span class="ico" style="background:${catColor(t.c)}">${esc(ct.e)}</span><span class="t"><b>${esc(t.d || ct.n)}</b><small>${fShort(parseYmd(t.date))} · ${esc(cd ? cd.n : '')}${+t.q > 1 ? ' · ' + t.q + ' cuotas' : ''}</small></span><span class="v num">${money(t.a)}</span><button class="okbtn" data-a="aside" data-id="${t.id}" aria-label="Marcar como apartado">${ICON.check}</button></div>`; }).join('')}</div>${pend.length > 6 ? `<p class="foot">Y ${pend.length - 6} más.</p>` : ''}`;
   // próximos pagos
   const pays = [];
@@ -338,7 +358,7 @@ function vMov() {
   h += newBox();
   const days = Object.keys(byDay);
   if (!days.length) h += `<div class="group" style="margin-top:20px"><div class="empty">Sin movimientos en ${MESES[month.getMonth()]}.</div></div>`;
-  days.forEach(d => { const arr = byDay[d], s = arr.filter(t => t.type !== 'ing').reduce((a, t) => a + (+t.a || 0), 0); h += `<div class="sec">${fDay(parseYmd(d))}<b class="num">${s ? money(s) : ''}</b></div><div class="group">${arr.map(t => txRow(t, {swipe: true})).join('')}</div>`; });
+  days.forEach(d => { const arr = byDay[d], s = arr.filter(t => t.type !== 'ing' && !t.fav).reduce((a, t) => a + (+t.a || 0), 0); h += `<div class="sec">${fDay(parseYmd(d))}<b class="num">${s ? money(s) : ''}</b></div><div class="group">${arr.map(t => txRow(t, {swipe: true})).join('')}</div>`; });
   if (days.length) h += `<p class="foot">Desliza a la izquierda para borrar. Toca para editar.</p>`;
   return h;
 }
@@ -434,11 +454,15 @@ $('#scrim').addEventListener('click', closeSheet);
 let draft = null;
 function newDraft(p = {}) {
   const cards = live('cards');
-  return Object.assign({id: null, type: 'exp', a: 0, c: guessCat(''), m: 'tarjeta', k: cards[0] ? cards[0].id : '', q: 1, date: ymd(today()), d: '', src: 'manual', raw: ''}, p);
+  return Object.assign({id: null, type: 'exp', a: 0, c: guessCat(''), m: 'tarjeta', k: cards[0] ? cards[0].id : '', q: 1, date: ymd(today()), d: '', src: 'manual', raw: '', fav: false, who: (S.meta.settings && S.meta.settings.favWho) || 'Papás'}, p);
 }
 function txHint() {
   const d = draft;
   if (d.type === 'ing') return '';
+  if (d.fav) {
+    const due = favDue({date: d.date || ymd(today()), m: d.m, k: d.k}), cd = d.m === 'tarjeta' && cardOf(d.k);
+    return `<div class="hint"><b>No lo apartes.</b> ${esc(d.who || 'Papás')} te lo devuelve${cd ? ' el día del pago de la tarjeta' : ''}: cobrar el ${fShort(due)}.${cd ? ' Cóbrales temprano ese día: si no llega a tiempo, el pago sale de tu plata.' : ''} No cuenta en tu presupuesto.</div>`;
+  }
   if (d.m !== 'tarjeta') return '';
   const cd = cardOf(d.k);
   if (!cd) return `<div class="hint warn">Agrega tu tarjeta en Tarjetas para saber en qué corte cae esta compra.</div>`;
@@ -448,14 +472,16 @@ function txHint() {
 }
 function txSheet() {
   const d = draft, cards = live('cards'), cats = live('cats').sort((a, b) => (a.o || 0) - (b.o || 0)), dup = d.src === 'sms' && !d.id && findDuplicate(d);
-  const title = d.id ? 'Editar' : d.src === 'sms' ? 'Confirmar' : d.type === 'ing' ? 'Nuevo ingreso' : 'Nuevo gasto';
+  const title = d.id ? 'Editar' : d.src === 'sms' ? 'Confirmar' : d.type === 'ing' ? 'Nuevo ingreso' : d.fav ? 'Nuevo favor' : 'Nuevo gasto';
   let h = `<div class="sh-head"><button class="l" data-a="sheet-close">Cancelar</button><b>${title}</b><button class="r" data-a="tx-save" id="txSave" ${d.a > 0 ? '' : 'disabled'}>${d.src === 'sms' && !d.id ? 'Guardar' : 'Listo'}</button></div>`;
   if (d.src === 'sms' && d.raw) h += `<div class="lbl2">Mensaje del banco</div><div class="sms">${esc(d.raw)}</div>`;
   if (dup) h += `<div class="hint warn">Ya tienes un movimiento igual el ${fShort(parseYmd(dup.date))} (${money(dup.a)}). Si es el mismo, toca Cancelar.</div>`;
   h += `<div class="seg">${[['exp', 'Gasto'], ['ing', 'Ingreso']].map(([v, n]) => `<button class="${d.type === v ? 'on' : ''}" data-a="f" data-f="type" data-v="${v}">${n}</button>`).join('')}</div>`;
   h += `<div class="amt"><span>$</span><input id="fa" inputmode="decimal" placeholder="0" value="${groupDigits(d.a)}" autocomplete="off" enterkeyhint="done"></div>`;
+  if (d.type !== 'ing') h += `<div class="group plain glass" style="margin-top:4px"><div class="field"><label style="width:auto;flex:1">Es un favor <small style="color:var(--mute);font-size:13px">(me lo devuelven)</small></label><button class="switch ${d.fav ? 'on' : ''}" data-a="f" data-f="fav" data-v="${d.fav ? '' : '1'}" aria-label="Es un favor"><i></i></button></div>${d.fav ? `<div class="field"><label>¿Quién paga?</label><input id="fwho" value="${esc(d.who)}" placeholder="Papás" autocomplete="off"></div>` : ''}</div>`;
   if (d.type !== 'ing') {
-    h += `<div class="lbl2">Categoría</div><div class="chips">${cats.map(c => `<button class="${d.c === c.id ? 'on' : ''}" data-a="f" data-f="c" data-v="${c.id}">${esc(c.e)} ${esc(c.n)}</button>`).join('')}</div>`;
+    if (!d.fav) h += `<div class="lbl2">Categoría</div><div class="chips">${cats.map(c => `<button class="${d.c === c.id ? 'on' : ''}" data-a="f" data-f="c" data-v="${c.id}">${esc(c.e)} ${esc(c.n)}</button>`).join('')}</div>`;
+
     h += `<div class="lbl2">Medio de pago</div><div class="seg">${Object.keys(METHODS).map(m => `<button class="${d.m === m ? 'on' : ''}" data-a="f" data-f="m" data-v="${m}">${METHODS_SHORT[m]}</button>`).join('')}</div>`;
     if (d.m === 'tarjeta') {
       if (cards.length > 1) h += `<div class="chips">${cards.map(c => `<button class="${d.k === c.id ? 'on' : ''}" data-a="f" data-f="k" data-v="${c.id}">${esc(c.n)}${c.last4 ? ' ··' + esc(c.last4) : ''}</button>`).join('')}</div>`;
@@ -473,13 +499,16 @@ function refreshTxSheet() { const st = $('#sheetBody').scrollTop; $('#sheetBody'
 async function saveTx() {
   const d = draft; if (!d || !(d.a > 0)) return;
   const prev = d.id && S.tx.find(t => t.id === d.id);
-  const t = Object.assign({}, prev || {}, {id: d.id || uid(), type: d.type, a: Math.round(d.a * 100) / 100, c: d.type === 'ing' ? 'ing' : d.c, m: d.type === 'ing' ? 'transferencia' : d.m, k: d.type !== 'ing' && d.m === 'tarjeta' ? d.k : '', q: d.type !== 'ing' && d.m === 'tarjeta' ? Math.max(1, +d.q || 1) : 1, date: d.date || ymd(today()), d: (d.d || '').trim(), src: prev ? prev.src : d.src, raw: prev ? prev.raw : d.raw});
+  const t = Object.assign({}, prev || {}, {id: d.id || uid(), type: d.type, a: Math.round(d.a * 100) / 100, c: d.type === 'ing' ? 'ing' : d.c, m: d.type === 'ing' ? 'transferencia' : d.m, k: d.type !== 'ing' && d.m === 'tarjeta' ? d.k : '', q: d.type !== 'ing' && d.m === 'tarjeta' ? Math.max(1, +d.q || 1) : 1, date: d.date || ymd(today()), d: (d.d || '').trim(), src: prev ? prev.src : d.src, raw: prev ? prev.raw : d.raw, fav: d.type !== 'ing' && !!d.fav, who: d.fav ? ((d.who || '').trim() || 'Papás') : ''});
+  if (!t.fav) t.cobrado = false;
+  if (t.fav && t.who) await setMeta('settings', Object.assign({}, settings(), {favWho: t.who}));
   if (!prev) { t.createdAt = Date.now(); t.aside = false; }
   if (t.m !== 'tarjeta') t.aside = false;
   await put('tx', t);
   if (t.d && t.type !== 'ing') { const key = normMerchant(t.d); if (key) { const map = Object.assign({}, (S.meta.merch && S.meta.merch.map) || {}); map[key] = t.c; await setMeta('merch', {map}); } }
   closeSheet(); render();
-  if (!prev && t.m === 'tarjeta' && t.type !== 'ing') { const cd = cardOf(t.k); const co = cd && stmtOf(cd, parseYmd(t.date)); toast(`Aparta ${money(t.a)} hoy${cd ? ' · pagas el ' + fShort(payOf(cd, co)) : ''}`); }
+  if (!prev && t.fav) toast(`Favor guardado · cobrar el ${fShort(favDue(t))}`);
+  else if (!prev && t.m === 'tarjeta' && t.type !== 'ing') { const cd = cardOf(t.k); const co = cd && stmtOf(cd, parseYmd(t.date)); toast(`Aparta ${money(t.a)} hoy${cd ? ' · pagas el ' + fShort(payOf(cd, co)) : ''}`); }
   else toast(prev ? 'Cambios guardados' : 'Guardado');
 }
 
@@ -595,11 +624,13 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'new': openTx(); break;
+    case 'new-fav': openTx({fav: true}); break;
+    case 'fav-paid': { const t = S.tx.find(x => x.id === id); if (t) { t.cobrado = true; t.cobradoAt = ymd(today()); await put('tx', t); render(); toast(`Cobrado ${money(t.a)}`, async () => { t.cobrado = false; await put('tx', t); render(); }); } break; }
     case 'mo': month = new Date(month.getFullYear(), month.getMonth() + (+b.dataset.n), 1); render(); break;
-    case 'tx-edit': { const t = S.tx.find(x => x.id === id); if (t) openTx({id: t.id, type: t.type || 'exp', a: t.a, c: t.c, m: t.m || 'efectivo', k: t.k || '', q: t.q || 1, date: t.date, d: t.d || '', src: t.src || 'manual', raw: t.raw || ''}); break; }
+    case 'tx-edit': { const t = S.tx.find(x => x.id === id); if (t) openTx({id: t.id, type: t.type || 'exp', a: t.a, c: t.c, m: t.m || 'efectivo', k: t.k || '', q: t.q || 1, date: t.date, d: t.d || '', src: t.src || 'manual', raw: t.raw || '', fav: !!t.fav, who: t.who || 'Papás'}); break; }
     case 'tx-del': { const t = S.tx.find(x => x.id === id); if (!t) break; await remove('tx', id); if (draft) closeSheet(); render(); toast('Movimiento borrado', async () => { t.deleted = false; await put('tx', t); render(); }); break; }
     case 'tx-save': await saveTx(); break;
-    case 'f': { const f = b.dataset.f, v = b.dataset.v; draft[f] = v; if (f === 'c') draft.catTouched = true; if (f === 'type' && v === 'exp' && draft.c === 'ing') draft.c = guessCat(draft.d); if (f === 'm' && v === 'tarjeta' && !draft.k) draft.k = (live('cards')[0] || {}).id || ''; refreshTxSheet(); break; }
+    case 'f': { const f = b.dataset.f, v = f === 'fav' ? !!b.dataset.v : b.dataset.v; draft[f] = v; if (f === 'c') draft.catTouched = true; if (f === 'type' && v === 'exp' && draft.c === 'ing') draft.c = guessCat(draft.d); if (f === 'm' && v === 'tarjeta' && !draft.k) draft.k = (live('cards')[0] || {}).id || ''; refreshTxSheet(); break; }
     case 'q': draft.q = Math.max(1, Math.min(48, (+draft.q || 1) + (+b.dataset.n))); refreshTxSheet(); break;
     case 'aside': { const t = S.tx.find(x => x.id === id); if (t) { t.aside = true; await put('tx', t); render(); toast('Listo, ' + money(t.a) + ' apartado', async () => { t.aside = false; await put('tx', t); render(); }); } break; }
     case 'aside-all': { const p = toSetAside(); p.forEach(t => t.aside = true); await putMany('tx', p); render(); toast('Todo apartado', async () => { p.forEach(t => t.aside = false); await putMany('tx', p); render(); }); break; }
@@ -649,7 +680,8 @@ document.addEventListener('input', e => {
     draft.a = n;
     el.value = (i ? (+i).toLocaleString('es-CO') : '') + (hasDec ? ',' + (f || '').slice(0, 2) : '');
     fitAmt(el); $('#txSave').disabled = !(n > 0); $('#txHint').innerHTML = txHint();
-  } else if (el.id === 'fd' && draft) {
+  } else if (el.id === 'fwho' && draft) { draft.who = el.value; $('#txHint').innerHTML = txHint(); }
+  else if (el.id === 'fd' && draft) {
     draft.d = el.value;
     // sugerir categoría según el comercio, sin redibujar la hoja (no se pierde el foco ni el toque en Listo)
     if (!draft.id && draft.type !== 'ing' && !draft.catTouched) { const g = guessCat(el.value); if (g && g !== draft.c) { draft.c = g; document.querySelectorAll('[data-f="c"]').forEach(x => x.classList.toggle('on', x.dataset.v === g)); } }
