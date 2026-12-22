@@ -3,7 +3,7 @@
    id (uuid), updatedAt (ms) y deleted (borrado suave) para poder sincronizar
    más adelante con Supabase (last-write-wins por updatedAt). Ver Sync abajo. */
 'use strict';
-const VERSION = '1.6.1';
+const VERSION = '1.7.0';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -38,7 +38,7 @@ const DEF_CATS = [
   {id:'c4', n:'Vivienda y servicios', e:'🏠', b:0}, {id:'c5', n:'Salud', e:'💊', b:0}, {id:'c6', n:'Ocio', e:'🎉', b:0},
   {id:'c7', n:'Otros', e:'📦', b:0}
 ];
-const CAT_COLORS = ['#3f8a55','#4f9d8a','#7a8f3a','#2E6F40','#c0784a','#8d6bb3','#5b7f6b','#b0913d','#3d7a9a','#a0566a'];
+const CAT_COLORS = ['#2E8B57','#E07A2F','#3B7DD8','#D64561','#8E5CC4','#D9A52B','#1FA2A6','#8B5E3C','#5E6B7A','#E35DA6','#7FB241','#C0392B','#2C4E9E','#16A085','#F06A4D','#9B7EDE'];
 const METHODS = {efectivo:'Efectivo', debito:'Débito', transferencia:'Transferencia', tarjeta:'Tarjeta de crédito'};
 const METHODS_SHORT = {efectivo:'Efectivo', debito:'Débito', transferencia:'Transfer.', tarjeta:'Crédito'};
 
@@ -377,7 +377,7 @@ $('#nav').addEventListener('click', e => { if (!e.target.closest('button')) scro
 
 /* ---------- piezas de interfaz ---------- */
 const catOf = id => id === 'ing' ? {id: 'ing', n: 'Ingreso', e: '💰'} : (live('cats').find(c => c.id === id) || S.cats.find(c => c.id === id) || {n: 'Otros', e: '📦'});
-const catColor = id => { const i = S.cats.findIndex(c => c.id === id); return id === 'ing' ? '#2E6F40' : CAT_COLORS[(i < 0 ? 6 : i) % CAT_COLORS.length]; };
+const catColor = id => { if (id === 'ing') return '#2E6F40'; const sorted = S.cats.slice().sort((a, b) => (a.o || 0) - (b.o || 0)), i = sorted.findIndex(c => c.id === id), c = sorted[i]; return (c && c.col) || CAT_COLORS[(i < 0 ? 8 : i) % CAT_COLORS.length]; };
 const cardOf = id => S.cards.find(c => c.id === id);
 function txRow(t, opts = {}) {
   const ct = catOf(t.c), cd = t.k && cardOf(t.k), ing = t.type === 'ing';
@@ -430,7 +430,7 @@ function favDue(t) {
   return d.getDate() <= 15 ? new Date(y, m, 15) : new Date(y, m, Math.min(30, last)) >= d ? new Date(y, m, Math.min(30, last)) : new Date(y, m + 1, 15);
 }
 const pendingFavs = () => live('tx').filter(t => t.fav && !t.cobrado).sort((a, b) => favDue(a) - favDue(b) || a.date.localeCompare(b.date));
-const newBox = () => `<div class="sec">Nuevo gasto</div><div class="newbox"><button class="pri" data-a="new">${ICON.plus}Manual</button><button class="glass" data-a="new-fav">${ICON.fav}Favor</button><button class="glass" data-a="paste">${ICON.clip}Pegar SMS</button></div>`;
+const newBox = () => `<div class="sec">Nuevo gasto</div><div class="newbox"><button class="pri" data-a="new">${ICON.plus}Manual</button><button class="glass" data-a="new-fav">${ICON.fav}Favor</button></div>`;
 const monthIncome = ms => (+settings().income || 0) || ms.income;
 function pie(parts, label) {
   const tot = parts.reduce((a, p) => a + p.v, 0), r = 15.915; let acc = 0;
@@ -704,11 +704,12 @@ function openDebtDate(cd) {
 }
 
 /* ---------- hoja de categorías ---------- */
+let catPick = null;
 function catsSheet() {
   const cats = live('cats').sort((a, b) => (a.o || 0) - (b.o || 0));
   return `<div class="sh-head"><span></span><b>Categorías</b><button class="r" data-a="sheet-close">Listo</button></div>
-  <div class="group plain glass">${cats.map(c => `<div class="field"><input data-cat-e="${c.id}" value="${esc(c.e)}" style="flex:none;width:2.2em;text-align:center;font-size:22px" aria-label="Emoji"><input data-cat-n="${c.id}" value="${esc(c.n)}" style="text-align:left" aria-label="Nombre"><button class="link" data-a="cat-del" data-id="${c.id}" style="color:var(--bad)">Quitar</button></div>`).join('')}</div>
-  <div style="margin-top:12px"><button class="btn full" data-a="cat-add">Añadir categoría</button></div><p class="foot">Quitar una categoría no borra los gastos que ya tiene.</p>`;
+  <div class="group plain glass">${cats.map(c => `<div class="field"><button data-a="cat-col" data-id="${c.id}" aria-label="Color" style="flex:none;width:28px;height:28px;border-radius:50%;margin-right:6px;background:${catColor(c.id)};border:2px solid rgba(255,255,255,.7)"></button><input data-cat-e="${c.id}" value="${esc(c.e)}" style="flex:none;width:2.2em;text-align:center;font-size:22px" aria-label="Emoji"><input data-cat-n="${c.id}" value="${esc(c.n)}" style="text-align:left" aria-label="Nombre"><button class="link" data-a="cat-del" data-id="${c.id}" style="color:var(--bad)">Quitar</button></div>${catPick === c.id ? `<div class="swatches">${CAT_COLORS.map(col => `<button data-a="cat-setcol" data-id="${c.id}" data-v="${col}" style="background:${col}" class="${catColor(c.id) === col ? 'on' : ''}" aria-label="${col}"></button>`).join('')}</div>` : ''}`).join('')}</div>
+  <div style="margin-top:12px"><button class="btn full" data-a="cat-add">Añadir categoría</button></div><p class="foot">Toca el círculo de color para cambiarlo. Quitar una categoría no borra los gastos que ya tiene.</p>`;
 }
 
 /* ---------- ayuda de mensajes ---------- */
@@ -853,7 +854,9 @@ document.addEventListener('click', async e => {
     case 'palette': await setMeta('settings', Object.assign({}, settings(), {palette: b.dataset.v})); applyTheme(); render(); break;
     case 'theme': await setMeta('settings', Object.assign({}, settings(), {theme: b.dataset.v})); applyTheme(); render(); break;
     case 'cats': openSheet(catsSheet(), render); break;
-    case 'cat-add': { const c = {id: uid(), n: 'Nueva categoría', e: '🏷️', b: 0, o: S.cats.length}; await put('cats', c); $('#sheetBody').innerHTML = catsSheet(); break; }
+    case 'cat-col': catPick = catPick === id ? null : id; $('#sheetBody').innerHTML = catsSheet(); break;
+    case 'cat-setcol': { const c = S.cats.find(x => x.id === id); if (c) { await put('cats', Object.assign({}, c, {col: b.dataset.v})); catPick = null; $('#sheetBody').innerHTML = catsSheet(); } break; }
+    case 'cat-add': { const used = live('cats').map(x => catColor(x.id)), c = {id: uid(), n: 'Nueva categoría', e: '🏷️', b: 0, o: S.cats.length, col: CAT_COLORS.find(x => !used.includes(x)) || CAT_COLORS[S.cats.length % CAT_COLORS.length]}; await put('cats', c); $('#sheetBody').innerHTML = catsSheet(); break; }
     case 'cat-del': if (live('cats').length > 1) { await remove('cats', id); $('#sheetBody').innerHTML = catsSheet(); } break;
     case 'paste': {
       let txt = '';

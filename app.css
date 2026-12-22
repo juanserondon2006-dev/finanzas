@@ -224,7 +224,7 @@ code{font:13px ui-monospace,"SF Mono",monospace;background:var(--field);padding:
 .hero .btn{white-space:nowrap}
 
 /* isla "Nuevo gasto" */
-.newbox{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+.newbox{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .newbox button{border-radius:20px;min-height:84px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-weight:600;font-size:16px;color:var(--ink);transition:transform .15s}
 .newbox button:active{transform:scale(.96)}
 .newbox button svg{width:28px;height:28px;color:var(--acc)}
@@ -234,6 +234,7 @@ code{font:13px ui-monospace,"SF Mono",monospace;background:var(--field);padding:
 .pies{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:16px 12px 6px}
 .pies p{margin:0 0 6px;text-align:center;font-size:13px;color:var(--mute)}
 .pie{width:100%;max-width:150px;display:block;margin:0 auto}
+.pie circle{stroke-linecap:butt}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;padding:8px 16px 14px;font-size:13px;color:var(--mute)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:0}
 
@@ -268,3 +269,5 @@ html.shell #nav,html.shell #tabs,html.shell #sheetWrap,html.shell #toast{positio
 .cuorow input{background:var(--field);border:.5px solid var(--line);border-radius:10px;height:42px;padding:0 10px;font-size:16px;outline:0;width:100%}
 
 .brief{padding:14px 18px}.brief p{margin:0 0 8px;line-height:1.4}.brief p:last-child{margin-bottom:0}.brief p.bl{padding-left:16px;position:relative}.brief p.bl:before{content:'';position:absolute;left:2px;top:.6em;width:6px;height:6px;border-radius:50%;background:var(--c3)}
+
+.swatches{display:grid;grid-template-columns:repeat(8,1fr);gap:10px;padding:6px 14px 14px}.swatches button{aspect-ratio:1;border-radius:50%;border:2px solid transparent}.swatches button.on{border-color:var(--ink);box-shadow:0 0 0 2px var(--bg,#fff) inset}
